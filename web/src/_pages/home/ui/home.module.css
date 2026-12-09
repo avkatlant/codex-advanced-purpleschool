@@ -1,0 +1,44 @@
+.main {
+  width: min(100% - 48px, 1120px);
+  margin-inline: auto;
+  padding-block: 64px;
+}
+
+.main h1 {
+  margin: 0 0 24px;
+  font-size: clamp(2rem, 5vw, 3.5rem);
+  letter-spacing: -0.05em;
+}
+
+.main a {
+  display: inline-block;
+  padding: 14px 20px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.main .secondary {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.main .secondary:hover {
+  background: var(--canvas);
+}
+
+.main a:hover {
+  background: #383838;
+}
+
+.main a:focus-visible {
+  outline-color: var(--ink);
+}

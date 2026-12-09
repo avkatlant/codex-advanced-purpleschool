@@ -1,0 +1,11 @@
+node_modules
+.next
+.env*
+.vercel
+.git
+.DS_Store
+*.pem
+*.tsbuildinfo
+next-env.d.ts
+e2e/
+playwright.config.ts
