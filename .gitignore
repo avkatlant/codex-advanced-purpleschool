@@ -6,3 +6,4 @@
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
 /tmp/playwright/
+/docs/tmp/
