@@ -1,0 +1,3 @@
+interface:
+  display_name: "Feature Plan"
+  short_description: "План фичи по PRD и Decisions с согласованием фаз"
