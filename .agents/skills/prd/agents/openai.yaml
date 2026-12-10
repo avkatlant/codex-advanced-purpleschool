@@ -1,0 +1,7 @@
+interface:
+  display_name: "PRD новой фичи"
+  short_description: "Интервью и PRD по подтверждённым требованиям"
+  default_prompt: "Используй $prd, чтобы провести интервью о новой фиче и подготовить PRD."
+
+policy:
+  allow_implicit_invocation: false
