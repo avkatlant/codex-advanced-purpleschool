@@ -24,9 +24,15 @@ export function LoginForm() {
         href: "/register",
       }}
       validate={validateLogin}
-      submit={(credentials) =>
-        submitCredentials("/api/auth/login", 200, credentials)
-      }
+      submit={async (credentials) => {
+        const result = await submitCredentials(
+          "/api/auth/login",
+          200,
+          credentials,
+        );
+        if (result.ok) window.location.replace("/");
+        return result;
+      }}
       errorFor={getLoginError}
     />
   );

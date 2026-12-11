@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"codex-advanced-purpleschool/backend/api/internal/auth"
 	"codex-advanced-purpleschool/backend/api/internal/database"
 	"codex-advanced-purpleschool/backend/api/internal/login"
 	"codex-advanced-purpleschool/backend/api/internal/registration"
@@ -47,6 +48,7 @@ func run() error {
 	})
 	mux.HandleFunc("POST /v1/auth/register", registration.Handler(db))
 	mux.HandleFunc("POST /v1/auth/login", login.Handler(db, os.Getenv("SESSION_COOKIE_SECURE") != "false"))
+	mux.HandleFunc("GET /v1/me", auth.SessionHandler(db))
 
 	server := &http.Server{
 		Addr:              addr,

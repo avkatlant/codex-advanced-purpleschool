@@ -10,7 +10,8 @@
   letter-spacing: -0.05em;
 }
 
-.main a {
+.main a,
+.main button {
   display: inline-block;
   padding: 14px 20px;
   border: 1px solid var(--ink);
@@ -18,12 +19,37 @@
   color: var(--paper);
   font-weight: 650;
   text-decoration: none;
+  font-size: inherit;
+  cursor: pointer;
 }
 
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
+}
+
+.account {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.empty {
+  max-width: 640px;
+  margin-top: 40px;
+  padding: 32px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.empty h2 {
+  margin: 0 0 16px;
+  font-size: 1.5rem;
+}
+
+.empty p {
+  margin: 0;
+  line-height: 1.6;
 }
 
 .main .secondary {
@@ -35,10 +61,12 @@
   background: var(--canvas);
 }
 
-.main a:hover {
+.main a:hover,
+.main button:hover {
   background: #383838;
 }
 
-.main a:focus-visible {
+.main a:focus-visible,
+.main button:focus-visible {
   outline-color: var(--ink);
 }
