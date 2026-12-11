@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { articles } from "./articles.mjs";
 
 export const MAX_HTML = 5 * 1024 * 1024;
 
@@ -31,6 +32,7 @@ export async function source() {
     if (url.pathname === "/cert") { res.end(cert); return; }
     hits.set(url.pathname, (hits.get(url.pathname) ?? 0) + 1);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
+    if (Object.hasOwn(articles, url.pathname)) { res.end(articles[url.pathname]); return; }
     switch (url.pathname) {
       case "/redirect":
         res.writeHead(302, { Location: url.searchParams.get("to") });
