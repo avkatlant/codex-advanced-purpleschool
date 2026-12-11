@@ -1,0 +1,28 @@
+services:
+  extractor:
+    build:
+      target: test
+  fetch-egress:
+    build:
+      target: test
+    command: ["node", "--max-old-space-size=96", "test/container/gateway.mjs"]
+    depends_on:
+      fetch-source:
+        condition: service_healthy
+  fetch-source:
+    build:
+      context: ./backend/extractor
+      target: test
+    command: ["node", "--max-old-space-size=96", "test/container/source.mjs"]
+    networks: [fetch-outbound]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/stats').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 1s
+      timeout: 3s
+      retries: 20

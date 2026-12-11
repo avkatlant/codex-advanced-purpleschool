@@ -1,3 +1,6 @@
+include:
+  - path: [compose.fetch.yaml, compose.fetch.test.yaml]
+
 services:
   postgres:
     image: pgvector/pgvector:pg17

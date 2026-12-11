@@ -1,0 +1,41 @@
+services:
+  extractor:
+    build: ./backend/extractor
+    command: ["node", "--max-old-space-size=96", "loader.mjs"]
+    networks: [fetch-internal]
+    depends_on:
+      fetch-egress:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  fetch-egress:
+    build: ./backend/extractor
+    command: ["node", "--max-old-space-size=96", "gateway.mjs"]
+    networks: [fetch-internal, fetch-outbound]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/healthz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+networks:
+  fetch-internal:
+    internal: true
+  fetch-outbound: {}

@@ -1,3 +1,6 @@
+include:
+  - compose.fetch.yaml
+
 services:
   web:
     build: ./web
