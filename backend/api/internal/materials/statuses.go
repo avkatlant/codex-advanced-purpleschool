@@ -13,6 +13,10 @@ import (
 
 func Statuses(db *pgxpool.Pool) http.HandlerFunc {
 	return auth.WithSession(db, func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		if err := expire(r.Context(), db, user.ID); err != nil {
+			auth.WriteError(w, 500, "internal_error")
+			return
+		}
 		scheme := "http"
 		if r.TLS != nil {
 			scheme = "https"

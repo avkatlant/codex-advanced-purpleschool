@@ -26,6 +26,10 @@ type copyMetadata struct {
 
 func Detail(db *pgxpool.Pool) http.HandlerFunc {
 	return auth.WithSession(db, func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		if err := expire(r.Context(), db, user.ID); err != nil {
+			auth.WriteError(w, 500, "internal_error")
+			return
+		}
 		var id pgtype.UUID
 		if id.Scan(r.PathValue("id")) != nil {
 			auth.WriteError(w, 404, "not_found")
@@ -76,6 +80,10 @@ func readCopy(r *http.Request, db *pgxpool.Pool, id pgtype.UUID, owner string) (
 
 func Content(db *pgxpool.Pool) http.HandlerFunc {
 	return auth.WithSession(db, func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		if err := expire(r.Context(), db, user.ID); err != nil {
+			auth.WriteError(w, 500, "internal_error")
+			return
+		}
 		var id pgtype.UUID
 		if id.Scan(r.PathValue("id")) != nil {
 			auth.WriteError(w, 404, "not_found")
