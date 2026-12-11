@@ -139,3 +139,7 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
+
+.original {
+  margin-block-start: 8px;
+}

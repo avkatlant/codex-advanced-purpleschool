@@ -84,6 +84,10 @@ func (w *Worker) fail(ctx context.Context, job Job, code, stage string) error {
 
 func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	claimCtx, cancelClaim := context.WithTimeout(ctx, 5*time.Second)
+	if _, err := w.DB.Exec(claimCtx, "SELECT expire_material_attempts()"); err != nil {
+		cancelClaim()
+		return false, err
+	}
 	job, err := w.claim(claimCtx)
 	cancelClaim()
 	if err != nil || job == nil {

@@ -145,3 +145,29 @@ func TestClaimSkipsLockedAndExpired(t *testing.T) {
 		t.Fatal("expired attempt started", err)
 	}
 }
+
+func TestExpiredAttemptsNeverRestart(t *testing.T) {
+	db, owner := testStore(t)
+	for _, state := range []string{"queued", "running", "failed", "succeeded"} {
+		id := enqueue(t, db, owner)
+		if _, err := db.Exec(t.Context(), `UPDATE material_attempts SET status=$2,deadline_at=clock_timestamp()-interval '1 second',error_code='original' WHERE material_id=$1`, id, state); err != nil {
+			t.Fatal(err)
+		}
+		worker := Worker{DB: db, ID: "after-restart", ExtractorURL: "http://unreachable.invalid"}
+		worked, err := worker.RunOne(t.Context())
+		if err != nil || worked {
+			t.Fatal("expired attempt started", err)
+		}
+		var status, code string
+		if err := db.QueryRow(t.Context(), `SELECT status,error_code FROM material_attempts WHERE material_id=$1`, id).Scan(&status, &code); err != nil {
+			t.Fatal(err)
+		}
+		if state == "queued" || state == "running" {
+			if status != "failed" || code != "timeout" {
+				t.Fatal("attempt not expired")
+			}
+		} else if status != state || code != "original" {
+			t.Fatal("terminal state overwritten")
+		}
+	}
+}

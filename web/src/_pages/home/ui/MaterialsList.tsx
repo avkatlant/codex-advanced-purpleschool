@@ -16,10 +16,41 @@ import {
 } from "../api/materials";
 import styles from "./home.module.css";
 
+const processingErrors: Record<string, string> = {
+  timeout: "Не удалось обработать статью за 3 минуты.",
+  fetch_failed: "Не удалось загрузить статью: соединение с сайтом прервалось.",
+  dns_failed: "Не удалось найти сайт по указанному адресу.",
+  upstream_error: "Сайт не смог отдать статью.",
+  redirect_limit: "Сайт перенаправляет запрос слишком много раз.",
+  blocked_address:
+    "Загрузка по этому адресу запрещена из соображений безопасности.",
+  article_not_found: "Не удалось найти статью.",
+  unsupported_type: "Этот тип материала пока не поддерживается.",
+  html_too_large: "Страница превышает лимит 5 МиБ после распаковки.",
+  unsupported_structure: "Структура этой статьи пока не поддерживается.",
+  dom_too_large: "Страница слишком сложная для обработки.",
+  result_too_large: "Извлечённая статья слишком большая для сохранения.",
+};
+
 function MaterialCard({ material }: { material: Material }) {
-  const url = new URL(material.original_url);
+  let url: URL | null = null;
+  try {
+    const parsed = new URL(material.original_url);
+    if (
+      ["http:", "https:"].includes(parsed.protocol) &&
+      parsed.hostname &&
+      !parsed.username &&
+      !parsed.password
+    )
+      url = parsed;
+  } catch {
+    url = null;
+  }
   const title =
-    material.title || url.host + (url.pathname === "/" ? "" : url.pathname);
+    material.title ||
+    (url
+      ? url.host + (url.pathname === "/" ? "" : url.pathname)
+      : "Сохранённая ссылка");
   return (
     <article
       id={`material-${material.id}`}
@@ -37,9 +68,21 @@ function MaterialCard({ material }: { material: Material }) {
         {material.status === "ready"
           ? "Готово к чтению"
           : material.status === "error"
-            ? "Не удалось обработать статью."
+            ? Object.hasOwn(processingErrors, material.error_code ?? "")
+              ? processingErrors[material.error_code!]
+              : "Не удалось обработать статью из-за технического сбоя."
             : "Обрабатываем…"}
       </p>
+      {material.status === "error" && url && (
+        <a
+          className={styles.original}
+          href={material.original_url}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Открыть оригинал
+        </a>
+      )}
     </article>
   );
 }
@@ -265,7 +308,9 @@ export function MaterialsList() {
       </div>
       {pollError && (
         <div role="alert">
-          <p>Не удалось обновить статусы. Обработка статей продолжается.</p>
+          <p>
+            Не удалось обновить статусы. Текущее состояние обработки неизвестно.
+          </p>
           <button onClick={() => setPollRetry((value) => value + 1)}>
             Повторить обновление
           </button>

@@ -34,6 +34,13 @@ export async function source() {
     hits.set(url.pathname, (hits.get(url.pathname) ?? 0) + 1);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     if (url.pathname.startsWith("/processing/")) {
+      const kind = url.pathname.split("/")[2];
+      if (kind === "fail") { res.writeHead(503); res.end("PRIVATE INTERNAL RESPONSE"); return; }
+      if (kind === "empty") { res.end("<html><body></body></html>"); return; }
+      if (kind === "type") { res.setHeader("Content-Type", "application/pdf"); res.end("unsupported"); return; }
+      if (kind === "big") { res.end(Buffer.alloc(MAX_HTML + 1, 97)); return; }
+      if (kind === "gzip-big") { res.setHeader("Content-Encoding", "gzip"); res.end(gzipSync(Buffer.alloc(MAX_HTML + 1, 97))); return; }
+      if (kind === "lying-length") { res.setHeader("Content-Length", 100); res.end("tiny"); return; }
       if (url.pathname.startsWith("/processing/drop/")) { req.socket.destroy(); return; }
       if (url.pathname.startsWith("/processing/slow/")) { res.write("<p>Waiting"); return; }
       if (url.pathname.startsWith("/processing/hold/")) { res.flushHeaders(); waiting.set(url.pathname,res); res.once("close",()=>waiting.delete(url.pathname)); return; }

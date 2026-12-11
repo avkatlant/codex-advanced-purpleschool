@@ -65,9 +65,14 @@ else
   # Old regressions create queued jobs; discard only this invocation's tmpfs test data.
   compose exec -T postgres psql -U readlater_test -d readlater_test -v ON_ERROR_STOP=1 -c 'TRUNCATE users CASCADE'
   compose run --build --rm worker-tests
+  # Exercise the actual 180-second queue budget before starting any worker.
+  compose run --rm -e QUEUE_DEADLINE_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestQueueDeadline$' -count=1 -v ./integration
+  compose restart api
   compose up --build --wait worker
+  compose run --rm -e PROCESSING_ERROR_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^Test(ProcessingErrors|ExpiredQueueNotFetched)$' -count=1 -v ./integration
   compose run --rm -e PROCESSING_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestProcessing$' -count=1 ./integration
   compose restart fetch-source
   export PLAYWRIGHT_SOURCE_ADMIN="http://$(compose port fetch-source 8082)"
-  pnpm --dir web test:e2e --grep @processing
+  pnpm --dir web test:e2e --grep @errors
+  pnpm --dir web test:e2e --grep @processing --grep-invert @errors
 fi

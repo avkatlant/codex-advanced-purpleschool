@@ -54,7 +54,7 @@ func (w *Worker) extract(ctx context.Context, job Job) (Result, string) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return result, "timeout"
 		}
-		return result, "fetch_failed"
+		return result, "processing_failed"
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, maxResult+1))

@@ -98,3 +98,18 @@ func TestExtractorDoesNotRetryOrFollowRedirects(t *testing.T) {
 		})
 	}
 }
+
+func TestExtractorTransportFailureIsTechnical(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		conn, _, _ := w.(http.Hijacker).Hijack()
+		conn.Close()
+	}))
+	defer server.Close()
+	worker := Worker{ExtractorURL: server.URL}
+	_, code := worker.extract(t.Context(), Job{Deadline: time.Now().Add(time.Minute)})
+	if code != "processing_failed" || calls != 1 {
+		t.Fatalf("internal transport failure blamed on source: code=%s calls=%d", code, calls)
+	}
+}

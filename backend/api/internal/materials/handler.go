@@ -39,6 +39,10 @@ func scanCard(row pgx.Row, result *card) error {
 
 func List(db *pgxpool.Pool) http.HandlerFunc {
 	return auth.WithSession(db, func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		if err := expire(r.Context(), db, user.ID); err != nil {
+			auth.WriteError(w, 500, "internal_error")
+			return
+		}
 		rows, err := db.Query(r.Context(), selectCard+` WHERE m.user_id=$1 AND m.deleted_at IS NULL ORDER BY m.created_at DESC,m.id DESC LIMIT 20`, user.ID)
 		if err != nil {
 			auth.WriteError(w, 500, "internal_error")
@@ -66,6 +70,10 @@ func List(db *pgxpool.Pool) http.HandlerFunc {
 
 func Save(db *pgxpool.Pool) http.HandlerFunc {
 	return auth.WithSession(db, func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		if err := expire(r.Context(), db, user.ID); err != nil {
+			auth.WriteError(w, 500, "internal_error")
+			return
+		}
 		scheme := "http"
 		if r.TLS != nil {
 			scheme = "https"
