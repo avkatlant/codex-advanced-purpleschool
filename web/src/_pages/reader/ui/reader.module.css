@@ -1,0 +1,56 @@
+.main {
+  width: min(100% - 48px, 760px);
+  margin-inline: auto;
+  padding-block: 48px;
+  overflow-wrap: anywhere;
+}
+
+.main nav {
+  margin-bottom: 32px;
+}
+
+.main h1 {
+  font-size: clamp(1.75rem, 5vw, 2.75rem);
+  line-height: 1.2;
+}
+
+.main a {
+  color: var(--ink);
+  text-underline-offset: 4px;
+}
+
+.main nav a,
+.main section > a {
+  display: inline-block;
+  padding-block: 12px;
+}
+
+.main button {
+  padding: 14px 20px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font: inherit;
+  cursor: pointer;
+}
+
+.main button:hover {
+  background: #383838;
+}
+
+.content {
+  font-size: 1.125rem;
+  line-height: 1.75;
+}
+
+.content pre {
+  overflow-x: auto;
+  padding: 16px;
+  background: var(--paper);
+}
+
+.content blockquote {
+  margin-inline: 0;
+  padding-left: 20px;
+  border-left: 3px solid var(--line);
+}

@@ -14,6 +14,7 @@ services:
       context: ./backend/extractor
       target: test
     command: ["node", "--max-old-space-size=96", "test/container/source.mjs"]
+    ports: ["127.0.0.1::8082"]
     networks: [fetch-outbound]
     read_only: true
     cap_drop: [ALL]

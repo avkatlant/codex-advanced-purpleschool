@@ -128,3 +128,14 @@
   opacity: 0.6;
   cursor: wait;
 }
+
+.main .card a {
+  display: block;
+  min-height: 44px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}

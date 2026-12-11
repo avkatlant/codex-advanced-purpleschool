@@ -1,4 +1,4 @@
-export async function forwardMaterials(request: Request) {
+export async function forwardMaterials(request: Request, suffix = "") {
   const headers = { "Cache-Control": "no-store" };
   if (request.method === "POST") {
     const expected = new URL(request.url);
@@ -11,7 +11,7 @@ export async function forwardMaterials(request: Request) {
     }
   }
   const apiURL = new URL(
-    "/v1/materials",
+    `/v1/materials${suffix}`,
     process.env.API_ORIGIN ?? "http://127.0.0.1:8080",
   );
   try {
