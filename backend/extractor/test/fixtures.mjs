@@ -22,6 +22,7 @@ export function close(server) {
 export async function source() {
   const hits = new Map();
   const waiting = new Map();
+  const recovered = new Set();
   let cert;
   function handler(req, res) {
     const url = new URL(req.url, "http://source.test");
@@ -35,7 +36,7 @@ export async function source() {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     if (url.pathname.startsWith("/processing/")) {
       const kind = url.pathname.split("/")[2];
-      if (kind === "fail") { res.writeHead(503); res.end("PRIVATE INTERNAL RESPONSE"); return; }
+      if (kind === "fail" && !recovered.has(url.pathname)) { res.writeHead(503); res.end("PRIVATE INTERNAL RESPONSE"); return; }
       if (kind === "empty") { res.end("<html><body></body></html>"); return; }
       if (kind === "type") { res.setHeader("Content-Type", "application/pdf"); res.end("unsupported"); return; }
       if (kind === "big") { res.end(Buffer.alloc(MAX_HTML + 1, 97)); return; }
@@ -75,7 +76,7 @@ export async function source() {
     const secure = https.createServer({ key: readFileSync(join(directory, "key.pem")), cert }, handler);
     await listen(plain);
     await listen(secure);
-    return { plain, secure, cert, hits, waiting, handler, directory };
+    return { plain, secure, cert, hits, waiting, recovered, handler, directory };
   } catch (error) {
     rmSync(directory, { recursive: true, force: true });
     throw error;

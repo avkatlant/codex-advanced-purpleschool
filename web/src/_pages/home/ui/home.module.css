@@ -143,3 +143,7 @@
 .original {
   margin-block-start: 8px;
 }
+
+.retry {
+  margin-block: 8px;
+}

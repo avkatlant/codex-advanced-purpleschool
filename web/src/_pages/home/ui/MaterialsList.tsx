@@ -11,6 +11,7 @@ import {
 import {
   loadMaterials,
   loadStatuses,
+  retryMaterial,
   saveMaterial,
   type Material,
 } from "../api/materials";
@@ -32,7 +33,38 @@ const processingErrors: Record<string, string> = {
   result_too_large: "Извлечённая статья слишком большая для сохранения.",
 };
 
-function MaterialCard({ material }: { material: Material }) {
+function MaterialCard({
+  material,
+  onRetry,
+}: {
+  material: Material;
+  onRetry: (id: string, updated: Material | null) => void;
+}) {
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState("");
+  const pending = useRef(false);
+  async function retry() {
+    if (pending.current) return;
+    pending.current = true;
+    setRetrying(true);
+    setRetryError("");
+    try {
+      const updated = await retryMaterial(material);
+      onRetry(material.id, updated);
+      if (updated && updated.status !== "error") {
+        document.getElementById(`material-${material.id}`)?.focus();
+      }
+    } catch (error) {
+      setRetryError(
+        error instanceof Error && error.message === "unauthorized"
+          ? "Сессия истекла. Войдите снова."
+          : "Не удалось получить результат запроса. Повторите действие: лишняя попытка не запустится.",
+      );
+    } finally {
+      pending.current = false;
+      setRetrying(false);
+    }
+  }
   let url: URL | null = null;
   try {
     const parsed = new URL(material.original_url);
@@ -56,6 +88,7 @@ function MaterialCard({ material }: { material: Material }) {
       id={`material-${material.id}`}
       className={styles.card}
       tabIndex={-1}
+      aria-busy={retrying}
     >
       <h2>
         {material.status === "ready" ? (
@@ -64,7 +97,7 @@ function MaterialCard({ material }: { material: Material }) {
           title
         )}
       </h2>
-      <p>
+      <p role="status">
         {material.status === "ready"
           ? "Готово к чтению"
           : material.status === "error"
@@ -83,6 +116,21 @@ function MaterialCard({ material }: { material: Material }) {
           Открыть оригинал
         </a>
       )}
+      {material.status === "error" && (
+        <button
+          className={styles.retry}
+          aria-disabled={retrying}
+          onClick={() => void retry()}
+        >
+          {retrying ? "Запускаем…" : "Повторить"}
+        </button>
+      )}
+      {retryError && (
+        <p role="alert">
+          {retryError}{" "}
+          {retryError.startsWith("Сессия") && <Link href="/login">Войти</Link>}
+        </p>
+      )}
     </article>
   );
 }
@@ -100,6 +148,20 @@ export function MaterialsList() {
   const submitting = useRef(false);
   const [pollError, setPollError] = useState(false);
   const [pollRetry, setPollRetry] = useState(0);
+  function applyRetry(id: string, updated: Material | null) {
+    function replace(item: Material | null) {
+      if (!item || item.id !== id) return item;
+      if (!updated) return null;
+      return updated.attempt_no >= item.attempt_no ? updated : item;
+    }
+    setItems((current) =>
+      current.flatMap((item) => {
+        const next = replace(item);
+        return next ? [next] : [];
+      }),
+    );
+    setDuplicate(replace);
+  }
   const targets = (
     duplicate && !items.some((item) => item.id === duplicate.id)
       ? [...items, duplicate]
@@ -282,7 +344,7 @@ export function MaterialsList() {
         </p>
       </form>
       {duplicate && !items.some((item) => item.id === duplicate.id) && (
-        <MaterialCard material={duplicate} />
+        <MaterialCard material={duplicate} onRetry={applyRetry} />
       )}
       {loading ? (
         <p role="status">Загружаем список…</p>
@@ -303,7 +365,11 @@ export function MaterialsList() {
       ) : null}
       <div className={styles.cards} aria-label="Сохранённые ссылки">
         {items.map((material) => (
-          <MaterialCard key={material.id} material={material} />
+          <MaterialCard
+            key={material.id}
+            material={material}
+            onRetry={applyRetry}
+          />
         ))}
       </div>
       {pollError && (
