@@ -21,6 +21,7 @@ export function close(server) {
 
 export async function source() {
   const hits = new Map();
+  const waiting = new Map();
   let cert;
   function handler(req, res) {
     const url = new URL(req.url, "http://source.test");
@@ -32,6 +33,12 @@ export async function source() {
     if (url.pathname === "/cert") { res.end(cert); return; }
     hits.set(url.pathname, (hits.get(url.pathname) ?? 0) + 1);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
+    if (url.pathname.startsWith("/processing/")) {
+      if (url.pathname.startsWith("/processing/drop/")) { req.socket.destroy(); return; }
+      if (url.pathname.startsWith("/processing/slow/")) { res.write("<p>Waiting"); return; }
+      if (url.pathname.startsWith("/processing/hold/")) { res.flushHeaders(); waiting.set(url.pathname,res); res.once("close",()=>waiting.delete(url.pathname)); return; }
+      res.end(articles["/article"]); return;
+    }
     if (Object.hasOwn(articles, url.pathname)) { res.end(articles[url.pathname]); return; }
     switch (url.pathname) {
       case "/redirect":
@@ -61,7 +68,7 @@ export async function source() {
     const secure = https.createServer({ key: readFileSync(join(directory, "key.pem")), cert }, handler);
     await listen(plain);
     await listen(secure);
-    return { plain, secure, cert, hits, handler, directory };
+    return { plain, secure, cert, hits, waiting, handler, directory };
   } catch (error) {
     rmSync(directory, { recursive: true, force: true });
     throw error;

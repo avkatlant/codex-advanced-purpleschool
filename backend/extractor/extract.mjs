@@ -1,4 +1,5 @@
 import { Worker } from "node:worker_threads";
+import { createHash } from "node:crypto";
 import { FetchError } from "./policy.mjs";
 import { MAX_HTML, statuses } from "./service.mjs";
 
@@ -69,6 +70,7 @@ export async function extract(input, loaded, signal) {
       material_id: input.material_id,
       attempt_no: input.attempt_no,
       ...parsed,
+      html_sha256: createHash("sha256").update(parsed.html).digest("hex"),
     };
     if (Buffer.byteLength(JSON.stringify(result)) > input.limits.output_bytes)
       throw new FetchError("result_too_large");

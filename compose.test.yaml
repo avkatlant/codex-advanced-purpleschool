@@ -70,3 +70,30 @@ services:
       REGISTRATION_TEST_API_URL: "http://api:8080"
       SESSION_TEST_DATABASE_URL: "postgresql://readlater_test:local-test-only@postgres:5432/readlater_test?sslmode=disable"
     command: ["go", "test", "-tags", "integration", "-count=1", "./..."]
+    networks: [default, fetch-outbound]
+
+  worker:
+    build: ./backend/worker
+    environment:
+      DATABASE_URL: "postgresql://readlater_test:local-test-only@postgres:5432/readlater_test?sslmode=disable"
+      EXTRACTOR_ORIGIN: "http://extractor:8080"
+    networks: [default, fetch-internal]
+    depends_on:
+      api:
+        condition: service_healthy
+      extractor:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 64
+
+  worker-tests:
+    profiles: ["test"]
+    build:
+      context: ./backend/worker
+      target: build
+    environment:
+      WORKER_TEST_DATABASE_URL: "postgresql://readlater_test:local-test-only@postgres:5432/readlater_test?sslmode=disable"
+    command: ["go", "test", "-tags", "integration", "-count=1", "./..."]
