@@ -1,0 +1,72 @@
+import http from "node:http";
+import https from "node:https";
+import { gzipSync } from "node:zlib";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export const MAX_HTML = 5 * 1024 * 1024;
+
+export async function listen(server) {
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+export function close(server) {
+  server.closeAllConnections();
+  return new Promise((resolve) => server.close(resolve));
+}
+
+export async function source() {
+  const hits = new Map();
+  let cert;
+  function handler(req, res) {
+    const url = new URL(req.url, "http://source.test");
+    if (url.pathname === "/stats") {
+      res.setHeader("Content-Type", "text/html");
+      res.end(JSON.stringify(Object.fromEntries(hits)));
+      return;
+    }
+    if (url.pathname === "/cert") { res.end(cert); return; }
+    hits.set(url.pathname, (hits.get(url.pathname) ?? 0) + 1);
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    switch (url.pathname) {
+      case "/redirect":
+        res.writeHead(302, { Location: url.searchParams.get("to") });
+        res.end();
+        break;
+      case "/loop": res.writeHead(302, { Location: "/loop" }); res.end(); break;
+      case "/drop": req.socket.destroy(); break;
+      case "/slow": res.write("<p>not finished"); break;
+      case "/fail": res.writeHead(503); res.end("PRIVATE INTERNAL RESPONSE"); break;
+      case "/limit": res.end(Buffer.alloc(MAX_HTML, 97)); break;
+      case "/big": res.write(Buffer.alloc(MAX_HTML, 97)); res.end("x"); break;
+      case "/gzip-limit":
+      case "/gzip-big":
+        res.setHeader("Content-Encoding", "gzip");
+        res.end(gzipSync(Buffer.alloc(MAX_HTML + Number(url.pathname === "/gzip-big"), 97)));
+        break;
+      case "/lying-length": res.setHeader("Content-Length", MAX_HTML + 100); res.end("tiny"); break;
+      default: res.end(`<p>Статья|${req.headers.host}|${req.socket.servername ?? ""}</p>`);
+    }
+  }
+  const directory = mkdtempSync(join(tmpdir(), "readlater-tls-"));
+  try {
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=source.test", "-addext", "subjectAltName=DNS:source.test", "-keyout", join(directory, "key.pem"), "-out", join(directory, "cert.pem")], { stdio: "ignore" });
+    cert = readFileSync(join(directory, "cert.pem"));
+    const plain = http.createServer(handler);
+    const secure = https.createServer({ key: readFileSync(join(directory, "key.pem")), cert }, handler);
+    await listen(plain);
+    await listen(secure);
+    return { plain, secure, cert, hits, handler, directory };
+  } catch (error) {
+    rmSync(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export async function closeSource(fixture) {
+  await Promise.all([close(fixture.plain), close(fixture.secure)]);
+  rmSync(fixture.directory, { recursive: true, force: true });
+}

@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 /backend/api/api
+/backend/extractor/node_modules/
 # Playwright CLI output (may contain credentials)
 .playwright-cli/
 /tmp/playwright/

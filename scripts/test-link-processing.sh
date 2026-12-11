@@ -27,12 +27,32 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-compose up --build --wait api web
+compose up --build --wait api web extractor
 address=$(compose port web 3000)
 export PLAYWRIGHT_BASE_URL="http://$address"
 if [ "$mode" = record ]; then
   pnpm --dir web test:e2e:record "$SPEC"
 else
   compose run --build --rm api-tests
+  compose exec -T extractor node --test test/*.test.mjs
+  api_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q api)")
+  db_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q postgres)")
+  source_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q fetch-source)")
+  compose exec -T -e APPLICATION_API_IP="$api_ip" -e APPLICATION_DB_IP="$db_ip" -e SOURCE_IP="$source_ip" extractor node --test test/container/egress.test.mjs
+  extractor_id=$(compose ps -q extractor)
+  test "$(docker inspect -f '{{len .NetworkSettings.Networks}}' "$extractor_id")" = 1
+  network_id=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$extractor_id")
+  test "$(docker network inspect -f '{{.Internal}}' "$network_id")" = true
+  for service in extractor fetch-egress; do
+    container_id=$(compose ps -q "$service")
+    test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.Config.User}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' "$container_id")" = 'true node 268435456 64'
+    test -z "$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}bind{{end}}{{end}}' "$container_id")"
+    test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$container_id")" = 0
+  done
+  service_logs=$(compose logs --no-log-prefix extractor fetch-egress)
+  if printf '%s' "$service_logs" | grep -Eq 'secret=hidden|token=private|PRIVATE INTERNAL RESPONSE'; then
+    echo 'Sensitive upstream details appeared in loader logs' >&2
+    exit 1
+  fi
   pnpm --dir web test:e2e
 fi
