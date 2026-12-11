@@ -13,6 +13,13 @@ import (
 
 // SessionHandler identifies the user from the opaque session, never from request data.
 func SessionHandler(db *pgxpool.Pool) http.HandlerFunc {
+	return WithSession(db, func(w http.ResponseWriter, _ *http.Request, user User) {
+		WriteJSON(w, http.StatusOK, user)
+	})
+}
+
+// WithSession passes only the server-verified owner to a personal API operation.
+func WithSession(db *pgxpool.Pool, next func(http.ResponseWriter, *http.Request, User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		cookie, err := r.Cookie("session")
@@ -41,6 +48,6 @@ func SessionHandler(db *pgxpool.Pool) http.HandlerFunc {
 			WriteError(w, http.StatusInternalServerError, "internal_error")
 			return
 		}
-		WriteJSON(w, http.StatusOK, user)
+		next(w, r, user)
 	}
 }

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getSession } from "@/shared/api/session";
+import { MaterialsList } from "./MaterialsList";
 import styles from "./home.module.css";
 
 export async function HomePage() {
@@ -23,13 +24,7 @@ export async function HomePage() {
       {user ? (
         <>
           <p className={styles.account}>Вы вошли как {user.email}</p>
-          <section className={styles.empty} aria-labelledby="empty-heading">
-            <h2 id="empty-heading">Здесь будут ваши статьи</h2>
-            <p>
-              Список пока пуст. Здесь будут храниться ссылки на статьи, которые
-              вы сохраните для чтения позже.
-            </p>
-          </section>
+          <MaterialsList />
         </>
       ) : (
         <nav className={styles.actions} aria-label="Аккаунт">
