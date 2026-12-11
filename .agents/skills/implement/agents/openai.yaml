@@ -1,0 +1,5 @@
+interface:
+  display_name: "Implement"
+  short_description: "Реализация GitHub Issue по TDD до готового PR"
+policy:
+  allow_implicit_invocation: false

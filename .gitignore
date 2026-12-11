@@ -7,3 +7,4 @@
 .playwright-cli/
 /tmp/playwright/
 /docs/tmp/
+tmp
