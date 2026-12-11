@@ -14,6 +14,11 @@ export const statuses = {
   upstream_error: 502,
   redirect_limit: 502,
   unsupported_type: 502,
+  article_not_found: 422,
+  unsupported_structure: 422,
+  dom_too_large: 413,
+  result_too_large: 413,
+  processing_failed: 502,
 };
 
 export async function readBytes(stream, limit) {
@@ -28,6 +33,7 @@ export async function readBytes(stream, limit) {
 }
 
 export function createService(path, operation) {
+  const routes = typeof path === "string" ? { [path]: operation } : path;
   let active = 0;
   const server = http.createServer(
     { maxHeaderSize: 8192 },
@@ -38,7 +44,7 @@ export function createService(path, operation) {
         res.end("{}");
         return;
       }
-      if (req.method !== "POST" || req.url !== path) {
+      if (req.method !== "POST" || !Object.hasOwn(routes, req.url)) {
         res.writeHead(404).end("{}");
         return;
       }
@@ -74,7 +80,7 @@ export function createService(path, operation) {
           disconnected.signal,
           AbortSignal.timeout(Math.max(1, duration)),
         ]);
-        const result = await operation(
+        const result = await routes[req.url](
           { ...input, deadline: new Date(expires).toISOString() },
           signal,
         );

@@ -34,11 +34,11 @@ if [ "$mode" = record ]; then
   pnpm --dir web test:e2e:record "$SPEC"
 else
   compose run --build --rm api-tests
-  compose exec -T extractor node --test test/*.test.mjs
+  compose exec -T extractor node --test --test-concurrency=1 test/*.test.mjs
   api_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q api)")
   db_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q postgres)")
   source_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q fetch-source)")
-  compose exec -T -e APPLICATION_API_IP="$api_ip" -e APPLICATION_DB_IP="$db_ip" -e SOURCE_IP="$source_ip" extractor node --test test/container/egress.test.mjs
+  compose exec -T -e APPLICATION_API_IP="$api_ip" -e APPLICATION_DB_IP="$db_ip" -e SOURCE_IP="$source_ip" extractor node --test --test-concurrency=1 test/container/egress.test.mjs test/container/extract.test.mjs
   extractor_id=$(compose ps -q extractor)
   test "$(docker inspect -f '{{len .NetworkSettings.Networks}}' "$extractor_id")" = 1
   network_id=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$extractor_id")

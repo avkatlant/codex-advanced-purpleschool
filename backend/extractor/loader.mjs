@@ -2,9 +2,10 @@ import http from "node:http";
 import { pathToFileURL } from "node:url";
 import { FetchError, parseTarget } from "./policy.mjs";
 import { createService, readBytes, statuses } from "./service.mjs";
+import { extract, validateExtraction } from "./extract.mjs";
 
 export function createLoader(proxyOrigin = "http://fetch-egress:8081") {
-  return createService("/load", async (input, signal) => {
+  const load = async (input, signal) => {
     parseTarget(input.url);
     const response = await new Promise((resolve, reject) => {
       const req = http.request(
@@ -33,6 +34,14 @@ export function createLoader(proxyOrigin = "http://fetch-egress:8081") {
         Object.hasOwn(statuses, result.code) ? result.code : "fetch_failed",
       );
     return result;
+  };
+  return createService({
+    "/load": load,
+    "/extract": async (input, signal) => {
+      validateExtraction(input);
+      const loaded = await load(input, signal);
+      return extract(input, loaded, signal);
+    },
   });
 }
 
