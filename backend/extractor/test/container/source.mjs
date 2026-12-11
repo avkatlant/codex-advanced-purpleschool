@@ -9,6 +9,7 @@ fixture.secure.listen(8443, "0.0.0.0");
 const admin=http.createServer(async(req,res)=>{
   const url=new URL(req.url,"http://fixture");
   if(req.method==="GET"&&url.pathname==="/stats") {res.end(JSON.stringify(Object.fromEntries(fixture.hits)));return;}
+  if(req.method==="POST"&&url.pathname==="/recover") {fixture.recovered.add(url.searchParams.get("path"));res.end("recovered");return;}
   if(req.method==="POST"&&url.pathname==="/release") {const held=fixture.waiting.get(url.searchParams.get("path"));if(!held){res.writeHead(404).end();return;}held.end(articles["/article"]);res.end("released");return;}
   if(req.method==="POST"&&url.pathname==="/stop") {await Promise.all([close(fixture.plain),close(fixture.secure)]);res.end("stopped");return;}
   res.writeHead(404).end();

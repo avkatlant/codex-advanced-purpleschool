@@ -25,6 +25,29 @@ export async function saveMaterial(url: string) {
   return { ok: response.ok, status: response.status, ...body };
 }
 
+export async function retryMaterial(material: Material) {
+  const response = await fetch(
+    `/api/materials/${encodeURIComponent(material.id)}/retry`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_attempt_no: material.attempt_no }),
+    },
+  );
+  if (response.status === 409) {
+    const result = await loadStatuses(
+      [material.id],
+      new AbortController().signal,
+    );
+    return result.items[0] ?? null;
+  }
+  if (!response.ok)
+    throw new Error(
+      response.status === 401 ? "unauthorized" : "Retry unavailable",
+    );
+  return (await response.json()).material as Material;
+}
+
 export async function loadStatuses(
   ids: string[],
   signal: AbortSignal,
