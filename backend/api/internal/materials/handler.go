@@ -23,19 +23,21 @@ type card struct {
 	AttemptNo   int       `json:"attempt_no"`
 	Status      string    `json:"status"`
 	DeadlineAt  time.Time `json:"deadline_at"`
+	ErrorCode   string    `json:"error_code,omitempty"`
 }
 
 const selectCard = `SELECT m.id::text, m.original_url, m.created_at, m.current_attempt_no,
-    'processing', a.deadline_at FROM materials m JOIN material_attempts a
+    CASE a.status WHEN 'succeeded' THEN 'ready' WHEN 'failed' THEN 'error' ELSE 'processing' END,
+    a.deadline_at, COALESCE(a.error_code,'') FROM materials m JOIN material_attempts a
     ON a.material_id=m.id AND a.attempt_no=m.current_attempt_no`
 
 func scanCard(row pgx.Row, result *card) error {
-	return row.Scan(&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo, &result.Status, &result.DeadlineAt)
+	return row.Scan(&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo, &result.Status, &result.DeadlineAt, &result.ErrorCode)
 }
 
 func List(db *pgxpool.Pool) http.HandlerFunc {
 	return auth.WithSession(db, func(w http.ResponseWriter, r *http.Request, user auth.User) {
-		rows, err := db.Query(r.Context(), selectCard+` WHERE m.user_id=$1 ORDER BY m.created_at DESC,m.id DESC LIMIT 20`, user.ID)
+		rows, err := db.Query(r.Context(), selectCard+` WHERE m.user_id=$1 AND m.deleted_at IS NULL ORDER BY m.created_at DESC,m.id DESC LIMIT 20`, user.ID)
 		if err != nil {
 			auth.WriteError(w, 500, "internal_error")
 			return

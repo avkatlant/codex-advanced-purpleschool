@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 mode=${1:-test}
 case "$mode" in
-  test|record) ;;
+  test|record|api) ;;
   *) echo "Unknown mode: $mode" >&2; exit 1 ;;
 esac
 if [ "${PHASE:-1}" != 1 ]; then
@@ -27,6 +27,11 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [ "$mode" = api ]; then
+  compose up --build --wait api
+  compose run --build --rm api-tests
+  exit 0
+fi
 compose up --build --wait api web extractor
 address=$(compose port web 3000)
 export PLAYWRIGHT_BASE_URL="http://$address"
@@ -55,4 +60,9 @@ else
     exit 1
   fi
   pnpm --dir web test:e2e
+  # Old regressions create queued jobs; discard only this invocation's tmpfs test data.
+  compose exec -T postgres psql -U readlater_test -d readlater_test -v ON_ERROR_STOP=1 -c 'TRUNCATE users CASCADE'
+  compose run --build --rm worker-tests
+  compose up --build --wait worker
+  compose run --rm -e PROCESSING_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestProcessing$' -count=1 ./integration
 fi

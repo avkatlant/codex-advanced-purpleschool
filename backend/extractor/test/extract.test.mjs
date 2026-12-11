@@ -1,5 +1,6 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createLoader } from "../loader.mjs";
 import { createGateway } from "../gateway.mjs";
 import { source, closeSource, close, listen } from "./fixtures.mjs";
@@ -30,6 +31,7 @@ test("versioned extract binds the result to the attempt and fetches exactly once
   assert.equal(result.body.title,"Проверочная статья");
   assert.match(result.body.extractor_version,/readability-0\.6\.0/);
   assert.equal(result.body.quality,"complete");
+  assert.equal(result.body.html_sha256,createHash("sha256").update(result.body.html).digest("hex"));
   assert.deepEqual(result.body.diagnostics,[]);
   for(const marker of ["Подзаголовок","ПУНКТ_СТАТЬИ","ЦИТАТА_СТАТЬИ","const sample = 42;"]) assert.ok(result.body.html.includes(marker));
   for(const marker of ["МЕНЮ_САЙТА","РЕКЛАМА_САЙТА","КОММЕНТАРИЙ_САЙТА","SCRIPT_EXECUTED","<script","<iframe","onclick=","style="]) assert.ok(!result.body.html.includes(marker),marker);

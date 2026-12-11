@@ -2,6 +2,27 @@ include:
   - compose.fetch.yaml
 
 services:
+  worker:
+    build: ./backend/worker
+    environment:
+      EXTRACTOR_ORIGIN: "http://extractor:8080"
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-readlater}
+      PGUSER: ${POSTGRES_USER:-readlater}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-readlater}
+      PGSSLMODE: disable
+    networks: [default, fetch-internal]
+    depends_on:
+      api:
+        condition: service_healthy
+      extractor:
+        condition: service_healthy
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 64
+
   web:
     build: ./web
     environment:
