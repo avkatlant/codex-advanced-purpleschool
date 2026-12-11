@@ -24,15 +24,17 @@ type card struct {
 	Status      string    `json:"status"`
 	DeadlineAt  time.Time `json:"deadline_at"`
 	ErrorCode   string    `json:"error_code,omitempty"`
+	Title       string    `json:"title,omitempty"`
 }
 
 const selectCard = `SELECT m.id::text, m.original_url, m.created_at, m.current_attempt_no,
     CASE a.status WHEN 'succeeded' THEN 'ready' WHEN 'failed' THEN 'error' ELSE 'processing' END,
-    a.deadline_at, COALESCE(a.error_code,'') FROM materials m JOIN material_attempts a
-    ON a.material_id=m.id AND a.attempt_no=m.current_attempt_no`
+    a.deadline_at, COALESCE(a.error_code,''), COALESCE(c.title,'') FROM materials m JOIN material_attempts a
+    ON a.material_id=m.id AND a.attempt_no=m.current_attempt_no
+    LEFT JOIN material_copies c ON c.id=m.published_copy_id AND c.material_id=m.id AND c.user_id=m.user_id`
 
 func scanCard(row pgx.Row, result *card) error {
-	return row.Scan(&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo, &result.Status, &result.DeadlineAt, &result.ErrorCode)
+	return row.Scan(&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo, &result.Status, &result.DeadlineAt, &result.ErrorCode, &result.Title)
 }
 
 func List(db *pgxpool.Pool) http.HandlerFunc {

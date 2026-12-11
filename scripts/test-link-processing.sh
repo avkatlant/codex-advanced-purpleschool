@@ -36,6 +36,8 @@ compose up --build --wait api web extractor
 address=$(compose port web 3000)
 export PLAYWRIGHT_BASE_URL="http://$address"
 if [ "$mode" = record ]; then
+  compose up --build --wait worker
+  export PLAYWRIGHT_SOURCE_ADMIN="http://$(compose port fetch-source 8082)"
   pnpm --dir web test:e2e:record "$SPEC"
 else
   compose run --build --rm api-tests
@@ -59,10 +61,13 @@ else
     echo 'Sensitive upstream details appeared in loader logs' >&2
     exit 1
   fi
-  pnpm --dir web test:e2e
+  pnpm --dir web test:e2e --grep-invert @processing
   # Old regressions create queued jobs; discard only this invocation's tmpfs test data.
   compose exec -T postgres psql -U readlater_test -d readlater_test -v ON_ERROR_STOP=1 -c 'TRUNCATE users CASCADE'
   compose run --build --rm worker-tests
   compose up --build --wait worker
   compose run --rm -e PROCESSING_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestProcessing$' -count=1 ./integration
+  compose restart fetch-source
+  export PLAYWRIGHT_SOURCE_ADMIN="http://$(compose port fetch-source 8082)"
+  pnpm --dir web test:e2e --grep @processing
 fi

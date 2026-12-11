@@ -8,11 +8,18 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { loadMaterials, saveMaterial, type Material } from "../api/materials";
+import {
+  loadMaterials,
+  loadStatuses,
+  saveMaterial,
+  type Material,
+} from "../api/materials";
 import styles from "./home.module.css";
 
 function MaterialCard({ material }: { material: Material }) {
   const url = new URL(material.original_url);
+  const title =
+    material.title || url.host + (url.pathname === "/" ? "" : url.pathname);
   return (
     <article
       id={`material-${material.id}`}
@@ -20,10 +27,19 @@ function MaterialCard({ material }: { material: Material }) {
       tabIndex={-1}
     >
       <h2>
-        {url.host}
-        {url.pathname === "/" ? "" : url.pathname}
+        {material.status === "ready" ? (
+          <Link href={`/materials/${material.id}`}>{title}</Link>
+        ) : (
+          title
+        )}
       </h2>
-      <p>Обрабатываем…</p>
+      <p>
+        {material.status === "ready"
+          ? "Готово к чтению"
+          : material.status === "error"
+            ? "Не удалось обработать статью."
+            : "Обрабатываем…"}
+      </p>
     </article>
   );
 }
@@ -39,6 +55,74 @@ export function MaterialsList() {
   const [duplicate, setDuplicate] = useState<Material | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
+  const [pollError, setPollError] = useState(false);
+  const [pollRetry, setPollRetry] = useState(0);
+  const targets = (
+    duplicate && !items.some((item) => item.id === duplicate.id)
+      ? [...items, duplicate]
+      : items
+  )
+    .filter((item) => item.status === "processing")
+    .map((item) => item.id)
+    .join(",");
+
+  useEffect(() => {
+    if (!targets) return;
+    const ids = targets.split(",");
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let running: AbortController | null = null;
+    async function poll() {
+      if (disposed || document.visibilityState !== "visible" || running) return;
+      const controller = new AbortController();
+      running = controller;
+      try {
+        const result = await loadStatuses(ids, controller.signal);
+        if (disposed || controller.signal.aborted) return;
+        const updates = new Map(result.items.map((item) => [item.id, item]));
+        setItems((current) =>
+          current
+            .filter((item) => !result.missing_ids.includes(item.id))
+            .map((item) => {
+              const updated = updates.get(item.id);
+              return updated && updated.attempt_no >= item.attempt_no
+                ? updated
+                : item;
+            }),
+        );
+        setDuplicate((current) => {
+          if (!current || result.missing_ids.includes(current.id)) return null;
+          const updated = updates.get(current.id);
+          return updated && updated.attempt_no >= current.attempt_no
+            ? updated
+            : current;
+        });
+        setPollError(false);
+      } catch {
+        if (!disposed && !controller.signal.aborted) setPollError(true);
+      } finally {
+        running = null;
+        if (!disposed && document.visibilityState === "visible") {
+          timer = setTimeout(poll, controller.signal.aborted ? 0 : 2000);
+        }
+      }
+    }
+    function wake() {
+      clearTimeout(timer);
+      if (document.visibilityState !== "visible") running?.abort();
+      else void poll();
+    }
+    timer = setTimeout(poll, pollRetry ? 0 : 2000);
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("focus", wake);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      running?.abort();
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("focus", wake);
+    };
+  }, [targets, pollRetry]);
 
   const load = useCallback((signal?: AbortSignal) => {
     return loadMaterials(signal).then(
@@ -67,9 +151,11 @@ export function MaterialsList() {
     return () => controller.abort();
   }, [load]);
 
+  const duplicateID = duplicate?.id;
   useEffect(() => {
-    if (duplicate) document.getElementById(`material-${duplicate.id}`)?.focus();
-  }, [duplicate, items]);
+    if (duplicateID)
+      document.getElementById(`material-${duplicateID}`)?.focus();
+  }, [duplicateID]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -177,6 +263,14 @@ export function MaterialsList() {
           <MaterialCard key={material.id} material={material} />
         ))}
       </div>
+      {pollError && (
+        <div role="alert">
+          <p>Не удалось обновить статусы. Обработка статей продолжается.</p>
+          <button onClick={() => setPollRetry((value) => value + 1)}>
+            Повторить обновление
+          </button>
+        </div>
+      )}
     </>
   );
 }
