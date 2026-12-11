@@ -94,7 +94,9 @@ for (const viewport of [
     await expect(
       page.getByRole("heading", { name: "Здесь будут ваши статьи" }),
     ).toBeVisible();
-    await expect(page.getByRole("button")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Сохранить", exact: true }),
+    ).toBeVisible();
     await expect(
       page.getByText("Список пока пуст.", { exact: false }),
     ).toBeVisible();

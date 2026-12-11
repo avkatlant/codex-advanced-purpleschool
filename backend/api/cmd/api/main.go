@@ -12,6 +12,7 @@ import (
 	"codex-advanced-purpleschool/backend/api/internal/auth"
 	"codex-advanced-purpleschool/backend/api/internal/database"
 	"codex-advanced-purpleschool/backend/api/internal/login"
+	"codex-advanced-purpleschool/backend/api/internal/materials"
 	"codex-advanced-purpleschool/backend/api/internal/registration"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -49,6 +50,8 @@ func run() error {
 	mux.HandleFunc("POST /v1/auth/register", registration.Handler(db))
 	mux.HandleFunc("POST /v1/auth/login", login.Handler(db, os.Getenv("SESSION_COOKIE_SECURE") != "false"))
 	mux.HandleFunc("GET /v1/me", auth.SessionHandler(db))
+	mux.HandleFunc("GET /v1/materials", materials.List(db))
+	mux.HandleFunc("POST /v1/materials", materials.Save(db))
 
 	server := &http.Server{
 		Addr:              addr,

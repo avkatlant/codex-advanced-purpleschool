@@ -70,3 +70,61 @@
 .main button:focus-visible {
   outline-color: var(--ink);
 }
+
+.save {
+  margin-block: 32px;
+  max-width: 760px;
+}
+
+.save label {
+  display: block;
+  margin-bottom: 12px;
+  font-weight: 650;
+}
+
+.saveRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.save input {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 14px;
+  font: inherit;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.save p {
+  line-height: 1.6;
+}
+
+.cards {
+  display: grid;
+  gap: 16px;
+}
+
+.card {
+  padding: 24px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+.card h2 {
+  margin: 0 0 12px;
+  font-size: 1.125rem;
+}
+
+.card p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.main button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: wait;
+}
