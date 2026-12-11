@@ -7,6 +7,13 @@
       "source": "feature-sliced/skills",
       "sourceType": "github"
     },
+    "gh": {
+      "commit": "402901daf95f1035868ff9b3ca73ed4e5a9c9e5c",
+      "computedHash": "dbf40fc193ee555a84fed0ea2fef29c6adcc55dbbed74cbca2ff28592f5ab004",
+      "skillPath": "skills/gh/SKILL.md",
+      "source": "cli/cli",
+      "sourceType": "github"
+    },
     "ui-ux-pro-max": {
       "commit": "7a2be2524d438f1b9518172cdefcafde63d8ef9a",
       "computedHash": "8f5a8f23ba055c8e8b8eb3a01d4e8104c24541a1ddd0513421ad4894e65c6dcf",

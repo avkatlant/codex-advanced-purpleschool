@@ -1,0 +1,5 @@
+interface:
+  display_name: "Issues"
+  short_description: "Нарезка одной фазы плана на GitHub issues"
+policy:
+  allow_implicit_invocation: false
