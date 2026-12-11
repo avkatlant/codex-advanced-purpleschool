@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := dev
 
-.PHONY: dev stop logs db db-stop test test-link-processing record-link-processing
+.PHONY: dev stop logs db db-stop check build test test-link-processing record-link-processing
 
 dev:
 	docker compose up --build --wait
@@ -16,6 +16,16 @@ db:
 
 db-stop:
 	docker compose stop postgres
+
+check:
+	go -C backend/api vet ./...
+	go -C backend/worker vet ./...
+	pnpm --dir web lint
+	pnpm --dir web typecheck
+	$(MAKE) test-link-processing PHASE=1
+
+build:
+	docker compose build
 
 test:
 	sh scripts/test-link-processing.sh api

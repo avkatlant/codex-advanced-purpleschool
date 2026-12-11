@@ -32,6 +32,19 @@ make dev
 
 При старте API автоматически применяет SQL-миграции из `backend/api/internal/database/migrations/`. Таблица `schema_migrations` хранит список применённых миграций. Compose передаёт API параметры подключения к PostgreSQL. При отдельном запуске командой `go -C backend/api run ./cmd/api` можно задать `DATABASE_URL`.
 
+## Общие проверки и сборка
+
+Из корня репозитория:
+
+```sh
+make check
+make build
+```
+
+`make check` запускает `go vet` для API и worker, ESLint, проверку типов фронтенда и существующий изолированный набор `make test-link-processing PHASE=1` (Go unit/integration, Node и Playwright). Нужны Go 1.26 или новее, pnpm, установленные зависимости фронтенда и Chromium для Playwright, а также запущенный Docker. Тестовый стенд не использует рабочую БД и удаляется после прогона.
+
+`make build` собирает Docker-образы API, worker, web, extractor и egress-шлюза через `docker compose build`, без запуска сервисов. Нужен запущенный Docker.
+
 ## Git-хуки
 
 После клонирования установите зависимости фронтенда и хуки из корня репозитория.
