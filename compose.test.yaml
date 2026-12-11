@@ -1,0 +1,69 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: readlater_test
+      POSTGRES_USER: readlater_test
+      POSTGRES_PASSWORD: local-test-only
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U readlater_test -d readlater_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: ./backend/api
+    environment:
+      API_ADDR: "0.0.0.0:8080"
+      SESSION_COOKIE_SECURE: "false"
+      DATABASE_URL: "postgresql://readlater_test:local-test-only@postgres:5432/readlater_test?sslmode=disable"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "-q",
+          "-O",
+          "/dev/null",
+          "http://127.0.0.1:8080/healthz",
+        ]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  web:
+    build: ./web
+    environment:
+      API_ORIGIN: "http://api:8080"
+    ports:
+      - "127.0.0.1::3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then(res => {if (!res.ok) process.exit(1)}).catch(() => process.exit(1))",
+        ]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  api-tests:
+    profiles: ["test"]
+    build:
+      context: ./backend/api
+      target: build
+    environment:
+      LOGIN_TEST_API_URL: "http://api:8080"
+      REGISTRATION_TEST_API_URL: "http://api:8080"
+      SESSION_TEST_DATABASE_URL: "postgresql://readlater_test:local-test-only@postgres:5432/readlater_test?sslmode=disable"
+    command: ["go", "test", "-tags", "integration", "-count=1", "./..."]

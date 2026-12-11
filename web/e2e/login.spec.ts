@@ -23,6 +23,12 @@ test("signs in through the Go API and stores the HTTP-only session across naviga
   });
   expect(registration.status()).toBe(201);
   const registeredUser = await registration.json();
+  let loginBody: unknown;
+  await page.route(`**${endpoint}`, async (route) => {
+    const response = await route.fetch();
+    loginBody = await response.json();
+    await route.fulfill({ response });
+  });
 
   await page.goto("/");
   await page.getByRole("link", { name: "Войти", exact: true }).click();
@@ -38,21 +44,15 @@ test("signs in through the Go API and stores the HTTP-only session across naviga
 
   const response = await signedIn;
   expect(response.status()).toBe(200);
-  expect(await response.json()).toEqual(registeredUser);
+  expect(loginBody).toEqual(registeredUser);
   expect(await response.headerValue("cache-control")).toBe("no-store");
-  const confirmation = page.getByRole("heading", { name: "Вы вошли" });
-  await expect(confirmation).toBeFocused();
-  await expect(confirmation).toHaveAccessibleDescription(
-    `Вы вошли с адресом ${email}.`,
-  );
-  await expect(form.password).toHaveCount(0);
-
-  await page
-    .getByRole("main")
-    .getByRole("link", { name: "На главную" })
-    .click();
+  await expect(page).toHaveURL(/\/$/);
   await expect(
     page.getByRole("heading", { name: "Список для чтения" }),
+  ).toBeVisible();
+  await expect(page.getByText(`Вы вошли как ${email}`)).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Здесь будут ваши статьи" }),
   ).toBeVisible();
   await page.reload();
   const cookies = await page.context().cookies(page.url());
