@@ -9,6 +9,7 @@ import {
   type FormEvent,
 } from "react";
 import {
+  deleteMaterial,
   loadMaterials,
   loadStatuses,
   retryMaterial,
@@ -36,10 +37,36 @@ const processingErrors: Record<string, string> = {
 function MaterialCard({
   material,
   onRetry,
+  onDelete,
 }: {
   material: Material;
   onRetry: (id: string, updated: Material | null) => void;
+  onDelete: (id: string) => void;
 }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const deleting = useRef(false);
+  const [deletePending, setDeletePending] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  async function remove() {
+    if (deleting.current) return;
+    deleting.current = true;
+    setDeletePending(true);
+    setDeleteError("");
+    try {
+      await deleteMaterial(material.id);
+      dialog.current?.close();
+      onDelete(material.id);
+    } catch (error) {
+      setDeleteError(
+        error instanceof Error && error.message === "unauthorized"
+          ? "Сессия истекла. Войдите снова."
+          : "Не удалось подтвердить удаление. Повторите действие.",
+      );
+    } finally {
+      deleting.current = false;
+      setDeletePending(false);
+    }
+  }
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState("");
   const pending = useRef(false);
@@ -116,15 +143,55 @@ function MaterialCard({
           Открыть оригинал
         </a>
       )}
-      {material.status === "error" && (
+      <div className={styles.actions}>
+        {material.status === "error" && (
+          <button aria-disabled={retrying} onClick={() => void retry()}>
+            {retrying ? "Запускаем…" : "Повторить"}
+          </button>
+        )}
         <button
-          className={styles.retry}
-          aria-disabled={retrying}
-          onClick={() => void retry()}
+          className={styles.secondary}
+          onClick={() => {
+            setDeleteError("");
+            dialog.current?.showModal();
+          }}
         >
-          {retrying ? "Запускаем…" : "Повторить"}
+          Удалить
         </button>
-      )}
+      </div>
+      <dialog
+        ref={dialog}
+        className={styles.confirm}
+        aria-labelledby={`delete-title-${material.id}`}
+        onCancel={(event) => {
+          if (deleting.current) event.preventDefault();
+        }}
+      >
+        <h2 id={`delete-title-${material.id}`}>Удалить материал?</h2>
+        <p>{title}</p>
+        <p>Карточка и сохранённый текст станут недоступны.</p>
+        <div className={styles.actions}>
+          <button
+            autoFocus
+            className={styles.secondary}
+            disabled={deletePending}
+            onClick={() => dialog.current?.close()}
+          >
+            Отмена
+          </button>
+          <button aria-disabled={deletePending} onClick={() => void remove()}>
+            {deletePending ? "Удаляем…" : "Удалить материал"}
+          </button>
+        </div>
+        {deleteError && (
+          <p role="alert">
+            {deleteError}{" "}
+            {deleteError.startsWith("Сессия") && (
+              <Link href="/login">Войти</Link>
+            )}
+          </p>
+        )}
+      </dialog>
       {retryError && (
         <p role="alert">
           {retryError}{" "}
@@ -136,6 +203,7 @@ function MaterialCard({
 }
 
 export function MaterialsList() {
+  const deleted = useRef(new Set<string>());
   const [items, setItems] = useState<Material[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -148,6 +216,12 @@ export function MaterialsList() {
   const submitting = useRef(false);
   const [pollError, setPollError] = useState(false);
   const [pollRetry, setPollRetry] = useState(0);
+  function applyDelete(id: string) {
+    deleted.current.add(id);
+    setItems((current) => current.filter((item) => item.id !== id));
+    setDuplicate((current) => (current?.id === id ? null : current));
+    requestAnimationFrame(() => input.current?.focus());
+  }
   function applyRetry(id: string, updated: Material | null) {
     function replace(item: Material | null) {
       if (!item || item.id !== id) return item;
@@ -233,7 +307,7 @@ export function MaterialsList() {
     return loadMaterials(signal).then(
       (loaded) => {
         if (!signal?.aborted) {
-          setItems(loaded);
+          setItems(loaded.filter((item) => !deleted.current.has(item.id)));
           setLoading(false);
         }
       },
@@ -289,6 +363,7 @@ export function MaterialsList() {
         input.current?.focus();
         return;
       }
+      if (deleted.current.has(result.material.id)) return;
       if (result.code === "already_saved") {
         setDuplicate(result.material);
         await refresh();
@@ -344,7 +419,11 @@ export function MaterialsList() {
         </p>
       </form>
       {duplicate && !items.some((item) => item.id === duplicate.id) && (
-        <MaterialCard material={duplicate} onRetry={applyRetry} />
+        <MaterialCard
+          material={duplicate}
+          onRetry={applyRetry}
+          onDelete={applyDelete}
+        />
       )}
       {loading ? (
         <p role="status">Загружаем список…</p>
@@ -369,6 +448,7 @@ export function MaterialsList() {
             key={material.id}
             material={material}
             onRetry={applyRetry}
+            onDelete={applyDelete}
           />
         ))}
       </div>

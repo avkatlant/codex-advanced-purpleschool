@@ -218,7 +218,11 @@ func TestProcessing(t *testing.T) {
 		case "stale":
 			_, err = db.Exec(t.Context(), "UPDATE materials SET current_attempt_no=2 WHERE id=$1", held.ID)
 		case "deleted":
-			_, err = db.Exec(t.Context(), "UPDATE materials SET deleted_at=clock_timestamp() WHERE id=$1", held.ID)
+			var res loginResponse
+			res, err = deleteRequest(api, owner, held.ID, api.baseURL)
+			if err == nil {
+				res.expectStatus(t, 204)
+			}
 		case "expired":
 			_, err = db.Exec(t.Context(), "UPDATE material_attempts SET deadline_at=clock_timestamp()-interval '1 second' WHERE material_id=$1", held.ID)
 		}
@@ -226,7 +230,28 @@ func TestProcessing(t *testing.T) {
 			t.Fatal(err)
 		}
 		control("/release?path=" + heldPath)
-		wait(held.ID, "failed")
+		if mutation == "deleted" {
+			fresh := saveContent(t, api, owner, held.OriginalURL)
+			if fresh.ID == held.ID {
+				t.Fatal("resave reused deleted ID")
+			}
+			// A second request to this held URL proves the old run finished before the copy check.
+			wait(fresh.ID, "running")
+			until := time.Now().Add(5 * time.Second)
+			for count(heldPath) < 2 && time.Now().Before(until) {
+				time.Sleep(25 * time.Millisecond)
+			}
+			if count(heldPath) != 2 {
+				t.Fatal("resaved source not reached")
+			}
+			control("/release?path=" + heldPath)
+			wait(fresh.ID, "succeeded")
+		}
+		if mutation == "deleted" {
+			wait(held.ID, "cancelled")
+		} else {
+			wait(held.ID, "failed")
+		}
 		var copies int
 		if err := db.QueryRow(t.Context(), "SELECT count(*) FROM material_copies WHERE material_id=$1", held.ID).Scan(&copies); err != nil || copies != 0 {
 			t.Fatal("obsolete copy published", err)
