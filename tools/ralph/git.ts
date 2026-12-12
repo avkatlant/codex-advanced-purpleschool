@@ -1,0 +1,96 @@
+import { appendFileSync } from 'node:fs';
+import { log, mustRun, runCommand, type Context } from './exec.ts';
+
+export async function assertClean(context: Context): Promise<void> {
+  if (await mustRun(context, ['git', 'status', '--porcelain'])) {
+    throw new Error('Working tree must be clean; commit or preserve changes before running Ralph');
+  }
+}
+
+async function exists(context: Context, ref: string): Promise<boolean> {
+  const result = await runCommand(context, ['git', 'show-ref', '--verify', '--quiet', ref]);
+  if (result.code > 1) throw new Error(`Cannot inspect ${ref}`);
+  return result.code === 0;
+}
+
+export async function ensurePhaseBranch(context: Context, branch: string): Promise<void> {
+  await assertClean(context);
+  await mustRun(context, ['git', 'check-ref-format', '--branch', branch]);
+  await mustRun(context, ['git', 'fetch', 'origin']);
+  const local = await exists(context, `refs/heads/${branch}`);
+  const remote = await exists(context, `refs/remotes/origin/${branch}`);
+  if (!local) {
+    await mustRun(context, ['git', 'switch', '-c', branch, remote ? `origin/${branch}` : 'origin/main']);
+  } else {
+    await mustRun(context, ['git', 'switch', branch]);
+    if (remote) await mustRun(context, ['git', 'merge', '--ff-only', `origin/${branch}`]);
+  }
+  if (!remote) await mustRun(context, ['git', 'push', '-u', 'origin', branch]);
+}
+
+export async function startIssueBranch(context: Context, phase: string, number: number): Promise<void> {
+  await assertClean(context);
+  const branch = `issue-${number}`;
+  if (await exists(context, `refs/heads/${branch}`) || await exists(context, `refs/remotes/origin/${branch}`)) {
+    throw new Error(`${branch} already exists; inspect it before restarting`);
+  }
+  await mustRun(context, ['git', 'switch', '-c', branch, phase]);
+}
+
+export async function commitIssue(context: Context, number: number, message: string, checkLog: string): Promise<boolean> {
+  if (!message.trim()) {
+    appendFileSync(checkLog, '\nFAIL: empty commit_message\n');
+    return false;
+  }
+  const branch = await mustRun(context, ['git', 'branch', '--show-current']);
+  if (branch !== `issue-${number}`) throw new Error(`Unexpected branch: ${branch}`);
+  await mustRun(context, ['git', 'add', '-A']);
+  const checkedTree = await mustRun(context, ['git', 'write-tree']);
+  appendFileSync(checkLog, '\n$ git commit (including pre-commit hooks)\n');
+  const result = await runCommand(context, ['git', 'commit', '-m', message], {
+    stdoutPath: checkLog, stderrPath: checkLog, capture: false, env: { RALPH_AGENT: '0' },
+  });
+  appendFileSync(checkLog, `\nexit=${result.code}\n`);
+  if (result.code !== 0) return false;
+  if (checkedTree !== await mustRun(context, ['git', 'rev-parse', 'HEAD^{tree}'])
+    || await mustRun(context, ['git', 'status', '--porcelain'])) {
+    await mustRun(context, ['git', 'reset', '--soft', 'HEAD^']);
+    appendFileSync(checkLog, '\nFAIL: commit hook changed staged contents; rerun agent and checks before committing\n');
+    return false;
+  }
+  await assertClean(context);
+  return true;
+}
+
+export async function mergeAndPush(context: Context, phase: string, number: number): Promise<void> {
+  await assertClean(context);
+  await mustRun(context, ['git', 'switch', phase]);
+  await mustRun(context, ['git', 'merge', '--no-ff', `issue-${number}`, '-m', `Merge issue-${number} into ${phase}`]);
+  await mustRun(context, ['git', 'push', 'origin', phase]);
+}
+
+export async function parkBlockedChanges(context: Context, phase: string, number: number, run: string): Promise<void> {
+  if (await mustRun(context, ['git', 'status', '--porcelain'])) {
+    await mustRun(context, ['git', 'stash', 'push', '--include-untracked', '-m', `ralph blocked issue-${number} ${run}`]);
+    log(context, `Blocked #${number} changes saved in stash ${await mustRun(context, ['git', 'rev-parse', 'stash@{0}'])}`);
+  }
+  await assertClean(context);
+  await mustRun(context, ['git', 'switch', phase]);
+}
+
+export async function ensurePhasePr(context: Context, phase: string, remaining: number[]): Promise<void> {
+  const prs = JSON.parse(await mustRun(context, [
+    'gh', 'pr', 'list', '--head', phase, '--base', 'main', '--state', 'all', '--json', 'url',
+  ]));
+  if (prs.length) { log(context, `Phase PR already exists: ${prs[0].url}`); return; }
+  await mustRun(context, ['git', 'fetch', 'origin']);
+  if (!await exists(context, `refs/remotes/origin/${phase}`)) return;
+  const ref = `origin/${phase}`;
+  if (!await mustRun(context, ['git', 'log', '--format=%H', `origin/main..${ref}`])) return;
+  const subjects = await mustRun(context, ['git', 'log', '--merges', '--format=%s', `origin/main..${ref}`]);
+  const numbers = [...new Set([...subjects.matchAll(/^Merge issue-(\d+) into /gm)].map(match => match[1]))];
+  const body = `Завершённые задачи:\n${numbers.map(number => `- #${number}`).join('\n') || '- Нет'}\n\n`
+    + `Оставшиеся открытые задачи:\n${remaining.map(number => `- #${number}`).join('\n') || '- Нет'}\n`;
+  const url = await mustRun(context, ['gh', 'pr', 'create', '--base', 'main', '--head', phase, '--title', `Ralph: ${phase}`, '--body', body]);
+  log(context, `Phase PR created: ${url}`);
+}

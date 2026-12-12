@@ -45,6 +45,20 @@ make build
 
 `make build` собирает Docker-образы API, worker, web, extractor и egress-шлюза через `docker compose build`, без запуска сервисов. Нужен запущенный Docker.
 
+### Ralph Qoop
+
+Последовательный раннер задач GitHub запускается через `make ralph PHASE=2`
+или `node tools/ralph/ralph.ts --phase 2`. Нужен Node из `.nvmrc` (22.18.0
+или новее), Go, авторизованные `gh` и `codex`, Git и окружение полных проверок.
+Предварительный просмотр: `node tools/ralph/ralph.ts --phase 2 --dry-run`.
+Конфиг, ограничения, артефакты и восстановление описаны в
+[docs/ralph/README.md](docs/ralph/README.md).
+
+`make test-ralph` запускает тесты раннера без GitHub и Codex. Они также входят
+в `make check`. Для агента Ralph переменная `RALPH_AGENT=1` исключает из
+`make check` Docker/Playwright-набор; внешний раннер всегда выполняет полный
+`make check` и `make test`.
+
 ## Git-хуки
 
 После клонирования установите зависимости фронтенда и хуки из корня репозитория.

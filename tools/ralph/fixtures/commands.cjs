@@ -1,0 +1,56 @@
+const { appendFileSync, readFileSync, writeFileSync } = require('node:fs');
+const { basename, join } = require('node:path');
+const file = process.env.RALPH_TEST_STATE;
+const state = JSON.parse(readFileSync(file, 'utf8'));
+const tool = basename(process.argv[1]);
+const args = process.argv.slice(2);
+state.calls.push({ tool, args, agent: process.env.RALPH_AGENT });
+const save = () => writeFileSync(file, JSON.stringify(state));
+const output = value => process.stdout.write(JSON.stringify(value));
+let exit = 0;
+if (tool === 'go') {
+  process.stdout.write(process.env.RALPH_TEST_CACHE);
+} else if (tool === 'gh') {
+  if (args[0] === 'issue' && args[1] === 'list') {
+    output(state.tasks.filter(task => !state.closed.includes(task.number)));
+  } else if (args[0] === 'issue' && args[1] === 'view') {
+    output({ state: 'CLOSED' });
+  } else if (args[0] === 'issue' && args[1] === 'close') {
+    state.closed.push(Number(args[2]));
+  } else if (args[0] === 'issue' && args[1] === 'edit') {
+    state.tasks.find(task => task.number === Number(args[2])).labels.push({ name: 'blocked' });
+  } else if (args[0] === 'pr' && args[1] === 'list') {
+    output(state.pr ? [{ url: 'https://example.test/pr/1' }] : []);
+  } else if (args[0] === 'pr' && args[1] === 'create') {
+    state.pr = args[args.indexOf('--body') + 1];
+  } else if (!(args[0] === 'issue' && args[1] === 'comment')) {
+    throw new Error(`Unexpected gh command: ${args}`);
+  }
+} else if (tool === 'make') {
+  state.checks++;
+  if (process.env.RALPH_AGENT !== '0') throw new Error('External checks must reset RALPH_AGENT');
+  if (state.mode === 'retry' && state.checks === 1 || state.mode === 'red') {
+    process.stderr.write('EXTERNAL_CHECK_FAILURE\n'); exit = 1;
+  }
+} else if (tool === 'codex') {
+  let prompt = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', data => { prompt += data; });
+  process.stdin.on('end', () => {
+    state.prompts.push(prompt);
+    const number = Number(prompt.match(/задачу #(\d+)/)[1]);
+    const status = state.mode === 'blocked' && number === 1 ? 'blocked' : state.mode === 'failed' ? 'failed' : 'done';
+    if (state.mode !== 'nochange') {
+      appendFileSync(join(process.cwd(), 'docs/ralph/progress.md'), `\nissue-${number}\n`);
+      writeFileSync(join(process.cwd(), `result-${number}.txt`), 'implemented\n');
+    }
+    const report = { status, summary: `Issue ${number}: ${status}`, commit_message: `feat: issue ${number}` };
+    writeFileSync(args[args.indexOf('-o') + 1], state.mode === 'invalid' ? '{}' : JSON.stringify(report));
+    process.stdout.write('{"type":"thread.started"}\n');
+    save();
+  });
+} else {
+  throw new Error(`Unexpected tool: ${tool}`);
+}
+if (tool !== 'codex') save();
+process.exitCode = exit;

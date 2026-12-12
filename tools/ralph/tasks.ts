@@ -1,0 +1,54 @@
+import { mustRun, type Context } from './exec.ts';
+
+export type Task = { number: number; title: string; body: string; labels: { name: string }[] };
+
+export function parseDependencies(body: string): number[] {
+  const lines = body.split(/\r?\n/);
+  const start = lines.findIndex(line => /^##\s+Зависимости\s*#*\s*$/iu.test(line));
+  if (start < 0) return [];
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex(line => /^#{1,2}\s/.test(line));
+  const section = (end < 0 ? rest : rest.slice(0, end)).join('\n');
+  return [...new Set([...section.matchAll(/#([1-9]\d*)\b/g)].map(match => Number(match[1])))];
+}
+
+export async function selectNextTask(tasks: Task[], isClosed: (number: number) => Promise<boolean>): Promise<Task | undefined> {
+  const states = new Map<number, boolean>();
+  for (const task of [...tasks].sort((a, b) => a.number - b.number)) {
+    if (task.labels.some(label => label.name === 'blocked')) continue;
+    let ready = true;
+    for (const number of parseDependencies(task.body)) {
+      if (!states.has(number)) states.set(number, await isClosed(number));
+      if (!states.get(number)) ready = false;
+    }
+    if (ready) return task;
+  }
+}
+
+export async function listTasks(context: Context, label: string): Promise<Task[]> {
+  return JSON.parse(await mustRun(context, [
+    'gh', 'issue', 'list', '--label', label, '--state', 'open', '--limit', '10000',
+    '--json', 'number,title,body,labels',
+  ]));
+}
+
+export async function nextTask(context: Context, tasks: Task[]): Promise<Task | undefined> {
+  return selectNextTask(tasks, async number => {
+    const { state } = JSON.parse(await mustRun(context, ['gh', 'issue', 'view', String(number), '--json', 'state']));
+    if (state !== 'OPEN' && state !== 'CLOSED') throw new Error(`Unknown state of #${number}: ${state}`);
+    return state === 'CLOSED';
+  });
+}
+
+export async function commentTask(context: Context, number: number, summary: string): Promise<void> {
+  await mustRun(context, ['gh', 'issue', 'comment', String(number), '--body', summary]);
+}
+
+export async function blockTask(context: Context, task: Task, summary: string): Promise<void> {
+  await mustRun(context, ['gh', 'issue', 'edit', String(task.number), '--add-label', 'blocked']);
+  await commentTask(context, task.number, summary);
+}
+
+export async function closeTask(context: Context, task: Task, summary: string): Promise<void> {
+  await mustRun(context, ['gh', 'issue', 'close', String(task.number), '--comment', summary]);
+}
