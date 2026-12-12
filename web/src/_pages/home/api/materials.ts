@@ -65,3 +65,13 @@ export async function loadStatuses(
   if (!response.ok) throw new Error("Statuses unavailable");
   return response.json();
 }
+
+export async function deleteMaterial(id: string) {
+  const response = await fetch(`/api/materials/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  if (response.status !== 204)
+    throw new Error(
+      response.status === 401 ? "unauthorized" : "Delete unavailable",
+    );
+}

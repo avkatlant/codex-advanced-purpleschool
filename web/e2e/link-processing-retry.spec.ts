@@ -72,7 +72,9 @@ test("retry keeps list order, blocks double clicks and ignores older polling res
   });
   await page.goto("/");
   const article = page.getByRole("article").nth(1);
-  const retry = article.getByRole("button");
+  const retry = article.getByRole("button", {
+    name: /^(Повторить|Запускаем…)$/,
+  });
   await expect(
     page
       .getByRole("article")

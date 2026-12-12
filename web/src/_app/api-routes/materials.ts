@@ -1,6 +1,6 @@
 export async function forwardMaterials(request: Request, suffix = "") {
   const headers = { "Cache-Control": "no-store" };
-  if (request.method === "POST") {
+  if (["POST", "DELETE"].includes(request.method)) {
     const expected = new URL(request.url);
     expected.host = request.headers.get("host") ?? expected.host;
     if (request.headers.get("origin") !== expected.origin) {

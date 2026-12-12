@@ -118,11 +118,11 @@ func Save(db *pgxpool.Pool) http.HandlerFunc {
 		defer tx.Rollback(r.Context())
 		var result card
 		err = tx.QueryRow(r.Context(), `INSERT INTO materials (user_id,original_url,normalized_url) VALUES ($1,$2,$3)
-            ON CONFLICT (user_id,normalized_url) DO NOTHING RETURNING id::text,original_url,created_at,current_attempt_no`, user.ID, original, normalized).Scan(&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo)
+            ON CONFLICT (user_id,normalized_url) WHERE deleted_at IS NULL DO NOTHING RETURNING id::text,original_url,created_at,current_attempt_no`, user.ID, original, normalized).Scan(&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo)
 		status, code := http.StatusCreated, ""
 		if errors.Is(err, pgx.ErrNoRows) {
 			status, code = http.StatusOK, "already_saved"
-			err = scanCard(tx.QueryRow(r.Context(), selectCard+` WHERE m.user_id=$1 AND m.normalized_url=$2`, user.ID, normalized), &result)
+			err = scanCard(tx.QueryRow(r.Context(), selectCard+` WHERE m.user_id=$1 AND m.normalized_url=$2 AND m.deleted_at IS NULL`, user.ID, normalized), &result)
 		} else if err == nil {
 			result.Status = "processing"
 			err = tx.QueryRow(r.Context(), `INSERT INTO material_attempts (material_id,attempt_no) VALUES ($1,$2) RETURNING deadline_at`, result.ID, result.AttemptNo).Scan(&result.DeadlineAt)

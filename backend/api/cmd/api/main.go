@@ -58,6 +58,7 @@ func run() error {
 	mux.HandleFunc("POST /v1/materials", materials.Save(db))
 	mux.HandleFunc("POST /v1/materials/statuses", materials.Statuses(db))
 	mux.HandleFunc("POST /v1/materials/{id}/retry", materials.Retry(db))
+	mux.HandleFunc("DELETE /v1/materials/{id}", materials.Delete(db))
 	mux.HandleFunc("GET /v1/materials/{id}", materials.Detail(db))
 	mux.HandleFunc("GET /v1/materials/{id}/content", materials.Content(db))
 
