@@ -11,8 +11,9 @@ export function harness(mode = 'done', count = 1) {
     GIT_AUTHOR_NAME: 'Ralph Test', GIT_AUTHOR_EMAIL: 'ralph@example.test',
     GIT_COMMITTER_NAME: 'Ralph Test', GIT_COMMITTER_EMAIL: 'ralph@example.test',
     RALPH_TEST_STATE: join(directory, 'state.json'), RALPH_TEST_CACHE: join(directory, 'cache'),
+    RALPH_TEST_MODCACHE: join(directory, 'module-cache'),
     PATH: `${bin}:${process.env.PATH}`, RALPH_AGENT: '1' };
-  for (const path of [repo, bin, env.RALPH_TEST_CACHE]) mkdirSync(path, { recursive: true });
+  for (const path of [repo, bin, env.RALPH_TEST_CACHE, env.RALPH_TEST_MODCACHE]) mkdirSync(path, { recursive: true });
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   git('init', '--initial-branch=main');
   git('init', '--bare', '--initial-branch=main', remote);

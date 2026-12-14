@@ -11,6 +11,8 @@ test('dry-run reads task and prints plan without filesystem or Git changes', () 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /Выбрана задача #1/);
   assert.match(result.stdout, /codex.*workspace-write/);
+  assert.match(result.stdout, /sandbox_workspace_write.network_access=true/);
+  assert.match(result.stdout, /GOMODCACHE/);
   assert.equal(h.git('show-ref'), before);
   assert.equal(h.git('status', '--porcelain'), '');
   assert.equal(existsSync(join(h.repo, '.ralph')), false);
@@ -28,7 +30,14 @@ test('done is independently checked, committed, merged, pushed and closed before
   assert.match(h.state().pr, /Завершённые задачи:\n- #1/);
   const agent = h.state().calls.find((call: { tool: string }) => call.tool === 'codex');
   assert.equal(agent.agent, '1');
-  assert.ok(agent.args.includes('--add-dir'));
+  assert.equal(agent.args[agent.args.indexOf('--sandbox') + 1], 'workspace-write');
+  assert.equal(agent.args[agent.args.indexOf('--config') + 1], 'sandbox_workspace_write.network_access=true');
+  assert.deepEqual(agent.args.flatMap((arg: string, index: number) => arg === '--add-dir' ? [agent.args[index + 1]] : []),
+    [h.env.RALPH_TEST_CACHE, h.env.RALPH_TEST_MODCACHE]);
+  assert.ok(h.state().calls.some((call: { tool: string; args: string[] }) =>
+    call.tool === 'go' && call.args.join(' ') === 'env GOCACHE GOMODCACHE'));
+  assert.match(h.state().prompts[0], /Сеть разрешена для загрузки зависимостей/);
+  assert.doesNotMatch(h.state().prompts[0], /нет сети/);
   assert.match(h.state().prompts[0], /Full body/);
   const runs = join(h.repo, '.ralph/runs');
   const run = join(runs, readdirSync(runs)[0]);

@@ -9,7 +9,7 @@ const save = () => writeFileSync(file, JSON.stringify(state));
 const output = value => process.stdout.write(JSON.stringify(value));
 let exit = 0;
 if (tool === 'go') {
-  process.stdout.write(process.env.RALPH_TEST_CACHE);
+  process.stdout.write(args.slice(1).map(key => key === 'GOCACHE' ? process.env.RALPH_TEST_CACHE : process.env.RALPH_TEST_MODCACHE).join('\n'));
 } else if (tool === 'gh') {
   if (args[0] === 'label' && args[1] === 'list') {
     output(state.labels ?? []);

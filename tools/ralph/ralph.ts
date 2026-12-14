@@ -80,8 +80,8 @@ function showPlan(task: Task | undefined, phase: string, config: Config): void {
   const commands = task ? [
     ['git', 'fetch', 'origin'], ['git', 'switch', '-c', phase, 'origin/main'],
     ['git', 'push', '-u', 'origin', phase], ['git', 'switch', '-c', `issue-${task.number}`, phase],
-    ['go', 'env', 'GOCACHE'],
-    ['codex', 'exec', '--sandbox', 'workspace-write', '--json', '--output-schema', '<schema>', '-o', '<report.json>', '--add-dir', '<GOCACHE>', '-'],
+    ['go', 'env', 'GOCACHE', 'GOMODCACHE'],
+    ['codex', 'exec', '--sandbox', 'workspace-write', '--config', 'sandbox_workspace_write.network_access=true', '--json', '--output-schema', '<schema>', '-o', '<report.json>', '--add-dir', '<GOCACHE>', '--add-dir', '<GOMODCACHE>', '-'],
     ['git', 'status', '--porcelain'], ...config.checks, ['git', 'add', '-A'],
     ['git', 'commit', '-m', '<commit_message>'], ['git', 'switch', phase],
     ['git', 'merge', '--no-ff', `issue-${task.number}`], ['git', 'push', 'origin', phase],
