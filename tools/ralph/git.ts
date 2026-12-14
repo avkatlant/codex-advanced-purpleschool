@@ -1,5 +1,16 @@
 import { appendFileSync } from 'node:fs';
-import { log, mustRun, runCommand, type Context } from './exec.ts';
+import { log, mustRun, runCommand, type Command, type Context } from './exec.ts';
+
+type ResolveConflicts = () => Promise<void>;
+
+async function merge(context: Context, command: Command, resolveConflicts: ResolveConflicts): Promise<void> {
+  const result = await runCommand(context, command);
+  if (result.code === 0) return;
+  if (!await mustRun(context, ['git', 'diff', '--name-only', '--diff-filter=U'])) {
+    throw new Error(`Merge failed: ${result.stderr || result.stdout}`);
+  }
+  await resolveConflicts();
+}
 
 export async function assertClean(context: Context): Promise<void> {
   if (await mustRun(context, ['git', 'status', '--porcelain'])) {
@@ -28,7 +39,7 @@ export async function ensurePhaseBranch(context: Context, branch: string): Promi
   if (!remote) await mustRun(context, ['git', 'push', '-u', 'origin', branch]);
 }
 
-export async function startIssueBranch(context: Context, phase: string, number: number): Promise<void> {
+export async function startIssueBranch(context: Context, phase: string, number: number, resolveConflicts: ResolveConflicts): Promise<void> {
   await assertClean(context);
   const branch = `issue-${number}`;
   const local = await exists(context, `refs/heads/${branch}`);
@@ -39,7 +50,7 @@ export async function startIssueBranch(context: Context, phase: string, number: 
     await mustRun(context, ['git', 'switch', branch]);
     if (remote) await mustRun(context, ['git', 'merge', '--ff-only', `origin/${branch}`]);
   }
-  await mustRun(context, ['git', 'merge', '--no-edit', phase]);
+  await merge(context, ['git', 'merge', '--no-edit', phase], resolveConflicts);
 }
 
 export async function commitIssue(context: Context, number: number, message: string, checkLog: string): Promise<boolean> {
@@ -67,10 +78,10 @@ export async function commitIssue(context: Context, number: number, message: str
   return true;
 }
 
-export async function mergeAndPush(context: Context, phase: string, number: number): Promise<void> {
+export async function mergeAndPush(context: Context, phase: string, number: number, resolveConflicts: ResolveConflicts): Promise<void> {
   await assertClean(context);
   await mustRun(context, ['git', 'switch', phase]);
-  await mustRun(context, ['git', 'merge', '--no-ff', `issue-${number}`, '-m', `Merge issue-${number} into ${phase}`]);
+  await merge(context, ['git', 'merge', '--no-ff', `issue-${number}`, '-m', `Merge issue-${number} into ${phase}`], resolveConflicts);
   await mustRun(context, ['git', 'push', 'origin', phase]);
 }
 

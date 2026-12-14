@@ -3,7 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { renderPrompt, runAgent } from './agent.ts';
 import { runChecks, tailCheckLog } from './checks.ts';
-import { formatCommand, log, mustRun, type Context } from './exec.ts';
+import { formatCommand, log, mustRun, runCommand, type Context } from './exec.ts';
 import { assertClean, commitIssue, ensurePhaseBranch, ensurePhasePr, mergeAndPush, parkBlockedChanges, startIssueBranch } from './git.ts';
 import { writeReportSchema } from './report.ts';
 import { blockTask, closeTask, commentTask, listTasks, nextTask, type Task } from './tasks.ts';
@@ -34,12 +34,55 @@ function loadConfig(path: string): Config {
 }
 
 async function runIteration(context: Context, task: Task, phase: string, run: string, template: string, config: Config): Promise<boolean> {
-  await startIssueBranch(context, phase, task.number);
   const directory = join(run, `issue-${task.number}`), checkLog = join(directory, 'check.log');
   mkdirSync(directory);
   const schema = join(run, 'report.schema.json');
+  const resolveConflicts = async () => {
+    const branch = await mustRun(context, ['git', 'branch', '--show-current']);
+    const head = await mustRun(context, ['git', 'rev-parse', 'HEAD']);
+    const merging = await mustRun(context, ['git', 'rev-parse', 'MERGE_HEAD']);
+    const conflicts = await mustRun(context, ['git', 'diff', '--name-only', '--diff-filter=U']);
+    const mergeDirectory = join(directory, branch === phase ? 'merge-into-phase' : 'merge-into-issue');
+    mkdirSync(mergeDirectory);
+    const mergeLog = join(mergeDirectory, 'check.log');
+    const report = await runAgent(context, mergeDirectory, `Разреши конфликты слияния для задачи #${task.number}: ${task.title}.
+Прочитай AGENTS.md и правила затронутых каталогов. Git уже начал merge в ветке ${branch}.
+Сохрани смысл изменений обеих сторон, изучи git diff и версии :1:, :2:, :3: при необходимости.
+Изменяй только файлы, необходимые для разрешения конфликтов. Для конфликта удаления удали файл, если это правильное решение.
+Не выполняй операции записи Git, git add, commit, reset, checkout, merge, abort, push или gh.
+Не меняй .ralph/, настройки раннера или проверки ради успешного результата.
+Скрипт подготовит индекс, выполнит полные проверки и завершит merge. Если решить безопасно нельзя, верни failed или blocked.
+Ответь по JSON-схеме status, summary, commit_message; commit_message можно оставить пустым.
+Конфликтующие файлы:
+${conflicts}
+
+Полный текст задачи:
+${task.body}
+`, schema);
+    if (report.status !== 'done') throw new Error(`Conflict resolution ${report.status}: ${report.summary}`);
+    if (branch !== await mustRun(context, ['git', 'branch', '--show-current'])
+      || head !== await mustRun(context, ['git', 'rev-parse', 'HEAD'])
+      || merging !== await mustRun(context, ['git', 'rev-parse', 'MERGE_HEAD'])) {
+      throw new Error('Agent changed merge state');
+    }
+    await mustRun(context, ['git', 'add', '-A']);
+    await mustRun(context, ['git', 'diff', '--cached', '--check']);
+    const tree = await mustRun(context, ['git', 'write-tree']);
+    if (!await runChecks(context, config.checks, mergeLog, false)) throw new Error(`Conflict resolution checks failed; see ${mergeLog}`);
+    await mustRun(context, ['git', 'diff', '--exit-code']);
+    if (tree !== await mustRun(context, ['git', 'write-tree'])) throw new Error('Checks changed merge contents');
+    const commit = await runCommand(context, ['git', 'commit', '--no-edit'], {
+      stdoutPath: mergeLog, stderrPath: mergeLog, capture: false, env: { RALPH_AGENT: '0' },
+    });
+    if (commit.code !== 0) throw new Error(`Merge commit failed; see ${mergeLog}`);
+    if (tree !== await mustRun(context, ['git', 'rev-parse', 'HEAD^{tree}'])) {
+      throw new Error('Merge commit hook changed checked contents; stopping before publication');
+    }
+    await assertClean(context);
+  };
   let feedback: string | undefined;
   try {
+    await startIssueBranch(context, phase, task.number, resolveConflicts);
     for (let attempt = 1; attempt <= 2; attempt++) {
       writeFileSync(checkLog, '');
       const report = await runAgent(context, directory, renderPrompt(template, task, feedback), schema);
@@ -54,7 +97,7 @@ async function runIteration(context: Context, task: Task, phase: string, run: st
       }
       if (await runChecks(context, config.checks, checkLog)
         && await commitIssue(context, task.number, report.commit_message, checkLog)) {
-        await mergeAndPush(context, phase, task.number);
+        await mergeAndPush(context, phase, task.number, resolveConflicts);
         await closeTask(context, task, report.summary);
         return true;
       }
@@ -87,7 +130,7 @@ function showPlan(task: Task | undefined, phase: string, config: Config): void {
     ['git', 'merge', '--no-ff', `issue-${task.number}`], ['git', 'push', 'origin', phase],
     ['gh', 'issue', 'close', String(task.number), '--comment', '<summary>'],
   ] : [];
-  console.log('Условный план: ветки обновляются из origin через --ff-only; фаза вливается в ветку задачи через merge; при красных проверках один повтор; blocked сохраняется в stash.');
+  console.log('Условный план: ветки обновляются из origin через --ff-only; конфликты merge решает отдельный вызов Codex с внешними проверками; при красных проверках задачи один повтор; blocked сохраняется в stash.');
   for (const command of commands) console.log(formatCommand(command));
   console.log(`После исчерпания задач: найти PR ${phase} → main; создать при отсутствии и наличии коммитов.`);
 }

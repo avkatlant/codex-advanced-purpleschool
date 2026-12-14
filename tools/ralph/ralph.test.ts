@@ -4,6 +4,43 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { harness } from './fixtures/harness.ts';
 
+for (const mode of ['done', 'ours', 'unresolved', 'blocked', 'failed', 'red']) {
+  test(`conflicting phase merge: ${mode}`, () => {
+    const h = harness(mode);
+    h.git('switch', '-c', 'issue-1');
+    writeFileSync(join(h.repo, 'conflict.txt'), 'issue work\n');
+    h.git('add', '.'); h.git('commit', '-m', 'Issue work');
+    const issue = h.git('rev-parse', 'HEAD');
+    h.git('switch', '-c', 'ralph/phase-2', 'main');
+    writeFileSync(join(h.repo, 'conflict.txt'), 'phase work\n');
+    h.git('add', '.'); h.git('commit', '-m', 'Phase work');
+    h.git('push', 'origin', 'ralph/phase-2');
+    const phase = h.git('rev-parse', 'HEAD');
+    const success = ['done', 'ours'].includes(mode);
+    const result = h.run();
+    assert.equal(result.status, success ? 0 : 1, result.stdout + result.stderr);
+    assert.match(h.state().prompts[0], /Разреши конфликты.*#1/);
+    assert.match(h.state().prompts[0], /conflict.txt/);
+    assert.match(h.state().prompts[0], /Full body/);
+    if (success) {
+      h.git('merge-base', '--is-ancestor', issue, 'HEAD');
+      h.git('merge-base', '--is-ancestor', phase, 'HEAD');
+      assert.equal(h.git('show', 'HEAD:conflict.txt'), mode === 'ours' ? 'issue work' : 'issue work\nphase work');
+      assert.equal(h.git('status', '--porcelain'), '');
+      assert.equal(h.state().checks, 4);
+      assert.deepEqual(h.state().closed, [1]);
+    } else {
+      assert.equal(h.state().prompts.length, 1);
+      assert.equal(h.git('rev-parse', 'HEAD'), issue);
+      assert.equal(h.git('rev-parse', 'MERGE_HEAD'), phase);
+      assert.equal(h.git('rev-parse', 'origin/ralph/phase-2'), phase);
+      assert.deepEqual(h.state().closed, []);
+      assert.equal(h.state().pr, undefined);
+      assert.equal(h.state().checks, mode === 'red' ? 2 : 0);
+    }
+  });
+}
+
 test('dry-run reads task and prints plan without filesystem or Git changes', () => {
   const h = harness();
   const before = h.git('show-ref');

@@ -45,9 +45,13 @@ if (tool === 'go') {
   process.stdin.on('data', data => { prompt += data; });
   process.stdin.on('end', () => {
     state.prompts.push(prompt);
-    const number = Number(prompt.match(/задачу #(\d+)/)[1]);
+    const number = Number(prompt.match(/задач[уи] #(\d+)/)[1]);
     const status = state.mode === 'blocked' && number === 1 ? 'blocked' : state.mode === 'failed' ? 'failed' : 'done';
-    if (state.mode !== 'nochange') {
+    if (prompt.startsWith('Разреши конфликты')) {
+      if (!['unresolved', 'blocked', 'failed'].includes(state.mode)) {
+        writeFileSync(join(process.cwd(), 'conflict.txt'), state.mode === 'ours' ? 'issue work\n' : 'issue work\nphase work\n');
+      }
+    } else if (state.mode !== 'nochange') {
       appendFileSync(join(process.cwd(), 'docs/ralph/progress.md'), `\nissue-${number}\n`);
       writeFileSync(join(process.cwd(), `result-${number}.txt`), 'implemented\n');
     }
