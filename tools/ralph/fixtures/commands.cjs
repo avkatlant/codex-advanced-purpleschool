@@ -11,13 +11,20 @@ let exit = 0;
 if (tool === 'go') {
   process.stdout.write(process.env.RALPH_TEST_CACHE);
 } else if (tool === 'gh') {
-  if (args[0] === 'issue' && args[1] === 'list') {
+  if (args[0] === 'label' && args[1] === 'list') {
+    output(state.labels ?? []);
+  } else if (args[0] === 'label' && args[1] === 'create') {
+    state.labels ??= [];
+    if (state.labels.some(label => label.name === args[2])) throw new Error('Label already exists');
+    state.labels.push({ name: args[2] });
+  } else if (args[0] === 'issue' && args[1] === 'list') {
     output(state.tasks.filter(task => !state.closed.includes(task.number)));
   } else if (args[0] === 'issue' && args[1] === 'view') {
     output({ state: 'CLOSED' });
   } else if (args[0] === 'issue' && args[1] === 'close') {
     state.closed.push(Number(args[2]));
   } else if (args[0] === 'issue' && args[1] === 'edit') {
+    if (!(state.labels ?? []).some(label => label.name === 'blocked')) throw new Error('blocked not found');
     state.tasks.find(task => task.number === Number(args[2])).labels.push({ name: 'blocked' });
   } else if (args[0] === 'pr' && args[1] === 'list') {
     output(state.pr ? [{ url: 'https://example.test/pr/1' }] : []);
