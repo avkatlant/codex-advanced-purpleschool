@@ -31,10 +31,15 @@ export async function ensurePhaseBranch(context: Context, branch: string): Promi
 export async function startIssueBranch(context: Context, phase: string, number: number): Promise<void> {
   await assertClean(context);
   const branch = `issue-${number}`;
-  if (await exists(context, `refs/heads/${branch}`) || await exists(context, `refs/remotes/origin/${branch}`)) {
-    throw new Error(`${branch} already exists; inspect it before restarting`);
+  const local = await exists(context, `refs/heads/${branch}`);
+  const remote = await exists(context, `refs/remotes/origin/${branch}`);
+  if (!local) {
+    await mustRun(context, ['git', 'switch', '-c', branch, remote ? `origin/${branch}` : phase]);
+  } else {
+    await mustRun(context, ['git', 'switch', branch]);
+    if (remote) await mustRun(context, ['git', 'merge', '--ff-only', `origin/${branch}`]);
   }
-  await mustRun(context, ['git', 'switch', '-c', branch, phase]);
+  await mustRun(context, ['git', 'merge', '--no-edit', phase]);
 }
 
 export async function commitIssue(context: Context, number: number, message: string, checkLog: string): Promise<boolean> {

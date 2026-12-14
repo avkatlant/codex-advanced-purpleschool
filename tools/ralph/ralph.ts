@@ -87,7 +87,7 @@ function showPlan(task: Task | undefined, phase: string, config: Config): void {
     ['git', 'merge', '--no-ff', `issue-${task.number}`], ['git', 'push', 'origin', phase],
     ['gh', 'issue', 'close', String(task.number), '--comment', '<summary>'],
   ] : [];
-  console.log('Условный план: существующая ветка фазы обновляется через --ff-only; при красных проверках один повтор; blocked сохраняется в stash.');
+  console.log('Условный план: ветки обновляются из origin через --ff-only; фаза вливается в ветку задачи через merge; при красных проверках один повтор; blocked сохраняется в stash.');
   for (const command of commands) console.log(formatCommand(command));
   console.log(`После исчерпания задач: найти PR ${phase} → main; создать при отсутствии и наличии коммитов.`);
 }
