@@ -35,8 +35,9 @@ if (tool === 'go') {
   }
 } else if (tool === 'make') {
   state.checks++;
+  for (let line = 0; line < (state.checkLines ?? 0); line++) process.stdout.write(`CHECK_LINE_${state.checks}_${line}\n`);
   if (process.env.RALPH_AGENT !== '0') throw new Error('External checks must reset RALPH_AGENT');
-  if (state.mode === 'retry' && state.checks === 1 || state.mode === 'red') {
+  if (state.mode === 'retry' && state.checks === 1 || state.mode === 'red' || state.checks <= (state.failChecks ?? 0)) {
     process.stderr.write('EXTERNAL_CHECK_FAILURE\n'); exit = 1;
   }
 } else if (tool === 'codex') {
@@ -46,7 +47,26 @@ if (tool === 'go') {
   process.stdin.on('end', () => {
     state.prompts.push(prompt);
     const number = Number(prompt.match(/задач[уи] #(\d+)/)[1]);
-    const status = state.mode === 'blocked' && number === 1 ? 'blocked' : state.mode === 'failed' ? 'failed' : 'done';
+    const resumeIndex = args.indexOf('resume');
+    const resumed = resumeIndex !== -1;
+    if (resumed && args.slice(resumeIndex + 1).some(arg => arg.startsWith('--'))) {
+      throw new Error('All flags must precede resume');
+    }
+    const callNumber = state.calls.filter(call => call.tool === 'codex').length;
+    const threadId = resumed ? args[resumeIndex + 1] : `thread-${number}-${callNumber}`;
+    process.stderr.write(`AGENT_LOG_${callNumber}\n`);
+    process.stdout.write(JSON.stringify({ type: 'thread.started',
+      ...(!state.omitThreadIds && !(state.omitFirstThreadId && callNumber === 1) ? { thread_id: threadId } : {}),
+    }) + '\n');
+    if (resumed && state.resumeFailures > 0) {
+      state.resumeFailures--;
+      process.stderr.write('RESUME_FAILURE\n');
+      save();
+      process.exitCode = 1;
+      return;
+    }
+    const status = resumed && state.resumeStatus ? state.resumeStatus
+      : state.mode === 'blocked' && number === 1 ? 'blocked' : state.mode === 'failed' ? 'failed' : 'done';
     if (prompt.startsWith('Разреши конфликты')) {
       if (!['unresolved', 'blocked', 'failed'].includes(state.mode)) {
         writeFileSync(join(process.cwd(), 'conflict.txt'), state.mode === 'ours' ? 'issue work\n' : 'issue work\nphase work\n');
@@ -57,7 +77,6 @@ if (tool === 'go') {
     }
     const report = { status, summary: `Issue ${number}: ${status}`, commit_message: `feat: issue ${number}` };
     writeFileSync(args[args.indexOf('-o') + 1], state.mode === 'invalid' ? '{}' : JSON.stringify(report));
-    process.stdout.write('{"type":"thread.started"}\n');
     save();
   });
 } else {

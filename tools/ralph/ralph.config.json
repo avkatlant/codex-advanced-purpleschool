@@ -2,5 +2,6 @@
   "phaseLabel": "phase-{{phase}}",
   "phaseBranch": "ralph/phase-{{phase}}",
   "maxIterations": 10,
+  "maxFixAttempts": 3,
   "checks": [["make", "check"], ["make", "test"]]
 }
