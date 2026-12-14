@@ -9,8 +9,9 @@ export function renderPrompt(template: string, task: Task): string {
   return template.replace(/\{\{(number|title|body)\}\}/g, (_, key: keyof typeof values) => values[key]);
 }
 
-export function renderFixPrompt(template: string, number: number, log: string): string {
-  return template.replace(/\{\{(number|log)\}\}/g, (_, key: string) => key === 'number' ? String(number) : log);
+export function renderFixPrompt(template: string, number: number, log: string, review = ''): string {
+  const values = { number: String(number), log, review };
+  return template.replace(/\{\{(number|log|review)\}\}/g, (_, key: keyof typeof values) => values[key]);
 }
 
 export function codexArgs({ schema, report, cache, threadId }: {

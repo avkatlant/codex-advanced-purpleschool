@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-export function harness(mode = 'done', count = 1) {
+export function harness(mode = 'done', count = 1, review = false) {
   const source = resolve(dirname(import.meta.filename), '../../..');
   mkdirSync(join(source, 'tmp/ralph-tests'), { recursive: true });
   const directory = mkdtempSync(join(source, 'tmp/ralph-tests/run-'));
@@ -19,6 +19,11 @@ export function harness(mode = 'done', count = 1) {
   git('init', '--bare', '--initial-branch=main', remote);
   git('config', 'commit.gpgsign', 'false');
   cpSync(join(source, 'tools/ralph'), join(repo, 'tools/ralph'), { recursive: true });
+  if (!review) {
+    const path = join(repo, 'tools/ralph/ralph.config.json');
+    const config = JSON.parse(readFileSync(path, 'utf8'));
+    writeFileSync(path, JSON.stringify({ ...config, review: { enabled: false, blockingPriorities: [0, 1] } }));
+  }
   mkdirSync(join(repo, 'docs/ralph'), { recursive: true });
   writeFileSync(join(repo, 'docs/ralph/progress.md'), '# Progress\n');
   writeFileSync(join(repo, '.gitignore'), '.ralph/\n');

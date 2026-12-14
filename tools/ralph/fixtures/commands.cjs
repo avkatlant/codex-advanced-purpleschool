@@ -45,6 +45,20 @@ if (tool === 'go') {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', data => { prompt += data; });
   process.stdin.on('end', () => {
+    if (args.includes('read-only')) {
+      state.reviewPrompts ??= [];
+      state.reviewPrompts.push(prompt);
+      const round = state.reviewPrompts.length;
+      process.stdout.write('{"type":"thread.started","thread_id":"review-' + round + '"}\n');
+      if (state.reviewFailures > 0) {
+        state.reviewFailures--;
+        process.stderr.write('REVIEW_FAILURE\n'); save(); process.exitCode = 1; return;
+      }
+      if (state.mutateReview) writeFileSync(join(process.cwd(), state.mutateReview === 'untracked' ? 'unexpected.txt' : 'result-1.txt'), 'reviewer changed code');
+      const report = state.reviews?.[round - 1] ?? { summary: 'Approved', criteria: [], findings: [] };
+      writeFileSync(args[args.indexOf('-o') + 1], typeof report === 'string' ? report : JSON.stringify(report));
+      save(); return;
+    }
     state.prompts.push(prompt);
     const number = Number(prompt.match(/задач[уи] #(\d+)/)[1]);
     const resumeIndex = args.indexOf('resume');
@@ -52,7 +66,7 @@ if (tool === 'go') {
     if (resumed && args.slice(resumeIndex + 1).some(arg => arg.startsWith('--'))) {
       throw new Error('All flags must precede resume');
     }
-    const callNumber = state.calls.filter(call => call.tool === 'codex').length;
+    const callNumber = state.calls.filter(call => call.tool === 'codex' && !call.args.includes('read-only')).length;
     const threadId = resumed ? args[resumeIndex + 1] : `thread-${number}-${callNumber}`;
     process.stderr.write(`AGENT_LOG_${callNumber}\n`);
     process.stdout.write(JSON.stringify({ type: 'thread.started',
