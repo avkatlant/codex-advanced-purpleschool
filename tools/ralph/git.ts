@@ -39,7 +39,7 @@ export async function startIssueBranch(context: Context, phase: string, number: 
     await mustRun(context, ['git', 'switch', branch]);
     if (remote) await mustRun(context, ['git', 'merge', '--ff-only', `origin/${branch}`]);
   }
-  await mustRun(context, ['git', 'merge', '--ff-only', phase]);
+  await mustRun(context, ['git', 'merge', '--no-edit', phase]);
 }
 
 export async function commitIssue(context: Context, number: number, message: string, checkLog: string): Promise<boolean> {
