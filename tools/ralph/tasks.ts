@@ -45,6 +45,10 @@ export async function commentTask(context: Context, number: number, summary: str
 }
 
 export async function blockTask(context: Context, task: Task, summary: string): Promise<void> {
+  const labels: { name: string }[] = JSON.parse(await mustRun(context, ['gh', 'label', 'list', '--limit', '10000', '--json', 'name']));
+  if (!labels.some(label => label.name === 'blocked')) {
+    await mustRun(context, ['gh', 'label', 'create', 'blocked']);
+  }
   await mustRun(context, ['gh', 'issue', 'edit', String(task.number), '--add-label', 'blocked']);
   await commentTask(context, task.number, summary);
 }

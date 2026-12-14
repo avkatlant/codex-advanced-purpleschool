@@ -86,6 +86,7 @@ test('blocked changes are stashed and next task does not inherit them', () => {
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.deepEqual(h.state().closed, [2]);
   assert.match(h.git('stash', 'list'), /ralph blocked issue-1/);
+  assert.deepEqual(h.state().labels, [{ name: 'blocked' }]);
   assert.equal(existsSync(join(h.repo, 'result-1.txt')), false);
   assert.ok(existsSync(join(h.repo, 'result-2.txt')));
   assert.match(h.state().pr, /Оставшиеся открытые задачи:\n- #1/);
@@ -129,4 +130,15 @@ test('invalid iteration limit is rejected before reading GitHub', () => {
     assert.equal(h.run('--max-iterations', limit).status, 1);
   }
   assert.deepEqual(h.state().calls, []);
+});
+
+test('blocking preserves an existing label without recreating it', () => {
+  const h = harness('blocked');
+  const state = h.state();
+  state.labels = [{ name: 'blocked', color: 'abcdef', description: 'Existing label' }];
+  writeFileSync(h.env.RALPH_TEST_STATE, JSON.stringify(state));
+  const result = h.run();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(h.state().labels, state.labels);
+  assert.equal(h.state().calls.some((call: { args: string[] }) => call.args[0] === 'label' && call.args[1] === 'create'), false);
 });
