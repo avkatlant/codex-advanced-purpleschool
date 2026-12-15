@@ -18,9 +18,9 @@ if (tool === 'go') {
     if (state.labels.some(label => label.name === args[2])) throw new Error('Label already exists');
     state.labels.push({ name: args[2] });
   } else if (args[0] === 'issue' && args[1] === 'list') {
-    output(state.tasks.filter(task => !state.closed.includes(task.number)));
+    output(state.staleIssues ? state.tasks : state.tasks.filter(task => !state.closed.includes(task.number)));
   } else if (args[0] === 'issue' && args[1] === 'view') {
-    output({ state: 'CLOSED' });
+    output({ state: state.staleIssues ? 'OPEN' : 'CLOSED' });
   } else if (args[0] === 'issue' && args[1] === 'close') {
     state.closed.push(Number(args[2]));
   } else if (args[0] === 'issue' && args[1] === 'edit') {

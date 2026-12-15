@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseDependencies, selectNextTask } from './tasks.ts';
+import { nextTask, parseDependencies, selectNextTask } from './tasks.ts';
 
 test('dependencies are confined to their section, including nested headings', () => {
   const body = '# Task #99\n## Зависимости\n[#123](https://example.com/123), #45, #123\n### Details\n#67\n## Проверка\n#88';
@@ -28,6 +28,18 @@ test('returns no task when none is ready and propagates dependency errors', asyn
   const tasks = [{ number: 1, title: '', body: '## Зависимости\n#2', labels: [] }];
   assert.equal(await selectNextTask(tasks, async () => false), undefined);
   await assert.rejects(selectNextTask(tasks, async () => { throw new Error('gh failed'); }), /gh failed/);
+});
+
+test('blocked and failed outcomes skip stale issues and keep their dependents waiting', async () => {
+  const tasks = [
+    { number: 1, title: '', body: '', labels: [] },
+    { number: 2, title: '', body: '## Зависимости\n#1', labels: [] },
+    { number: 3, title: '', body: '', labels: [] },
+  ];
+  for (const status of ['blocked', 'failed'] as const) {
+    const task = await nextTask({ cwd: 'unused' }, tasks, [{ number: 1, status, reason: '' }]);
+    assert.equal(task?.number, 3);
+  }
 });
 
 test('ralph-failed is skipped just like blocked', async () => {

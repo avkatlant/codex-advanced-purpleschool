@@ -1,4 +1,5 @@
-import { mustRun, type Context } from './exec.ts';
+import { log, mustRun, type Context } from './exec.ts';
+import type { Outcome } from './summary.ts';
 
 export type Task = { number: number; title: string; body: string; labels: { name: string }[] };
 
@@ -32,8 +33,19 @@ export async function listTasks(context: Context, label: string): Promise<Task[]
   ]));
 }
 
-export async function nextTask(context: Context, tasks: Task[]): Promise<Task | undefined> {
-  return selectNextTask(tasks, async number => {
+export async function nextTask(context: Context, tasks: Task[], outcomes: readonly Outcome[] = []): Promise<Task | undefined> {
+  const processed = new Map(outcomes.map(outcome => [outcome.number, outcome.status]));
+  const candidates = tasks.filter(task => {
+    const status = processed.get(task.number);
+    if (status) log(context, `Skipping #${task.number}: already processed in this run (${status})`);
+    return !status;
+  });
+  return selectNextTask(candidates, async number => {
+    const status = processed.get(number);
+    if (status) {
+      log(context, `Dependency #${number}: ${status} in this run`);
+      return status === 'done';
+    }
     const { state } = JSON.parse(await mustRun(context, ['gh', 'issue', 'view', String(number), '--json', 'state']));
     if (state !== 'OPEN' && state !== 'CLOSED') throw new Error(`Unknown state of #${number}: ${state}`);
     return state === 'CLOSED';

@@ -24,6 +24,19 @@ test('green preflight runs once before tasks and dry-run lists commands', () => 
   assert.equal(h.state().preflightChecks, 2); assert.deepEqual(h.state().closed, [1, 2]);
   assert.match(summary(result), /задачи кончились/);
 });
+test('stale GitHub results do not repeat issues or stall a dependency chain', () => {
+  const h = harness();
+  const tasks = [22, 24, 25].map((number, index, numbers) => ({
+    number, title: `Title ${number}`, labels: [],
+    body: index ? `## Зависимости\n#${numbers[index - 1]}` : '',
+  }));
+  set(h, { tasks, staleIssues: true });
+  const result = h.run('--max-iterations', '5');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.deepEqual(h.state().closed, [22, 24, 25]);
+  assert.equal(h.state().prompts.length, 3);
+  assert.match(summary(result), /задачи кончились/);
+});
 test('failed is stashed and next task succeeds; summary is PR body', () => {
   const h = harness('done', 2); set(h, { statuses: ['failed', 'done'] });
   const result = h.run(); assert.equal(result.status, 0, result.stdout + result.stderr);

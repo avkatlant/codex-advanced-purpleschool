@@ -83,7 +83,8 @@ async function main(): Promise<void> {
     for (let iteration = 0; iteration < limit; iteration++) {
       const budget = budgetStop(config, state.started, collectUsage(run));
       if (budget) { state.reason = stopReasons[budget]; break; }
-      const tasks = await listTasks(context, label), task = await nextTask(context, tasks);
+      const tasks = await listTasks(context, label);
+      const task = await nextTask(context, tasks, state.outcomes);
       if (!task) { state.reason = stopReasons.tasks; break; }
       log(context, `Iteration ${iteration + 1}/${limit}: #${task.number} ${task.title}`);
       const outcome = await runIteration(context, task, phase, run, template, fixTemplate, config, state);
