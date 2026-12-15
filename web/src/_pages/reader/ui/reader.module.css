@@ -43,6 +43,21 @@
   line-height: 1.75;
 }
 
+.content img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.content figure {
+  margin: 24px 0;
+}
+
+.content figcaption {
+  color: var(--muted);
+  font-size: 1rem;
+}
+
 .content pre {
   overflow-x: auto;
   padding: 16px;

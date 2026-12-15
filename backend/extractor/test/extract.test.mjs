@@ -50,7 +50,7 @@ test("short Russian text succeeds and a missing title uses domain/path",async()=
 });
 test("empty/non-article pages and unsupported structure never become complete articles",async()=>{
   for(const path of ["/empty","/catalog","/login","/subscription","/challenge","/home","/publications"]) assert.deepEqual(await extract(input(path)),{status:422,body:{code:"article_not_found"}});
-  for(const path of ["/image"]) assert.deepEqual(await extract(input(path)),{status:422,body:{code:"unsupported_structure"}});
+  assert.equal((await extract(input("/image"))).body.quality,"partial");
 });
 test("invalid version, attempt, limits, and expired deadline fail before the source is fetched",async()=>{
   const hits=fixture.hits.get("/article")??0;
@@ -109,4 +109,58 @@ test("original table-only 24/25 fixtures retain the entire table instead of prom
     assert.equal((result.body.html.match(/<td>/g) ?? []).length,9);
     assert.ok(result.body.html.includes(`<td>${"x".repeat(length)}</td><td>9000</td><td>8000</td>`));
   }
+});
+
+test("ordinary, lazy, srcset, picture and combined images become private resources after final cleanup",async()=>{
+  for(const kind of ['normal','lazy','srcset','picture','combined','all','unsafe-base','div-normal','div-lazy','div-srcset','div-picture','div-combined']) {
+    const result=await extract(input('/images-'+kind));
+    assert.equal(result.status,200,kind);
+    assert.equal(result.body.quality,'complete',kind);
+    assert.equal(result.body.resources.length,kind==='all'?4:1);
+    assert.match(result.body.html,/<figure>/);
+    assert.match(result.body.html,/<figcaption>Подпись иллюстрации<\/figcaption>/);
+    assert.match(result.body.html,/alt="Описание"/);
+    assert.doesNotMatch(result.body.html,/srcset|data-src|style=|<source|<picture|src="https?:|data:image/);
+    for (const resource of result.body.resources) {
+      assert.match(result.body.html,new RegExp(`/api/materials/${materialID}/resources/${resource.id}`));
+      const bytes=Buffer.from(resource.data,'base64');
+      assert.equal(bytes.length,512);
+      assert.equal(resource.sha256,createHash('sha256').update(bytes).digest('hex'));
+      assert.equal(resource.content_type,'image/png');
+    }
+  }
+  assert.equal(fixture.hits.get('/images/placeholder.png')??0,0);
+  assert.equal(fixture.hits.get('/images/small.png')??0,0);
+});
+test("missing and unsafe sources are partial with no external fallback or forbidden fetch",async()=>{
+  const before=fixture.hits.get('/blocked')??0;
+  for(const kind of ['missing','div-missing','unsafe','userinfo','private-base','mixed','scheme','redirect']) {
+    const result=await extract(input('/images-'+kind));
+    assert.equal(result.status,200,kind);
+    assert.equal(result.body.quality,'partial',kind);
+    assert.deepEqual(result.body.resources,[]);
+    assert.doesNotMatch(result.body.html,/<img|src=|srcset|data-src/);
+    assert.match(result.body.html,/Подпись иллюстрации/);
+  }
+  assert.equal(fixture.hits.get('/blocked')??0,before);
+});
+
+test("relative images use the final redirect URL",async()=>{
+  const result=await extract(input('/redirect?to=/path/article'));
+  assert.equal(result.status,200);
+  assert.equal(result.body.final_url,'http://source.test/path/article');
+  assert.equal(result.body.quality,'complete');
+  assert.equal(result.body.resources.length,1);
+});
+
+test("images discarded by Readability cannot silently become a complete copy",async()=>{
+  const before=fixture.hits.get('/images/removed.png')??0;
+  const result=await extract(input('/images-div-loss'));
+  assert.equal(result.status,200);
+  assert.equal(result.body.quality,'partial');
+  assert.deepEqual(result.body.diagnostics,['structure_loss']);
+  assert.equal(result.body.resources.length,1);
+  assert.match(result.body.html,/alt="Описание"/);
+  assert.doesNotMatch(result.body.html,/Второстепенная|src="https?:/);
+  assert.equal(fixture.hits.get('/images/removed.png')??0,before);
 });

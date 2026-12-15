@@ -34,6 +34,17 @@ export async function source() {
     if (url.pathname === "/cert") { res.end(cert); return; }
     hits.set(url.pathname, (hits.get(url.pathname) ?? 0) + 1);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
+    if (url.pathname.startsWith("/images/")) {
+      if (url.pathname.includes('missing')) { res.writeHead(404).end(); return; }
+      if (url.pathname.includes('redirect')) { res.writeHead(302,{Location:url.searchParams.get('to') ?? '/images/ok.png'}).end(); return; }
+      const size = Number(url.searchParams.get('size') ?? 512);
+      res.setHeader('Content-Type', url.pathname.includes('wrong') ? 'image/jpeg' : 'image/png');
+      const image = Buffer.alloc(size,0);
+      Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082','hex').copy(image);
+      if (url.pathname.includes('fake')) image.fill(97);
+      if (url.pathname.includes('gzip')) {res.setHeader('Content-Encoding','gzip');res.end(gzipSync(image));} else res.end(image);
+      return;
+    }
     if (url.pathname.startsWith("/processing/")) {
       const kind = url.pathname.split("/")[2];
       if (kind === "fail" && !recovered.has(url.pathname)) { res.writeHead(503); res.end("PRIVATE INTERNAL RESPONSE"); return; }

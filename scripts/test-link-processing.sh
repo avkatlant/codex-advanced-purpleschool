@@ -27,6 +27,13 @@ compose() {
   docker compose --env-file /dev/null -p "$project" -f compose.test.yaml "$@"
 }
 cleanup() {
+  result=$?
+  if [ "$result" -ne 0 ]; then
+    compose ps -a || true
+    compose logs --no-color --tail 200 worker extractor fetch-egress || true
+    compose exec -T postgres psql -U readlater_test -d readlater_test -c \
+      'SELECT attempt_no,status,error_code,error_stage,requested_at,started_at,deadline_at,finished_at FROM material_attempts ORDER BY requested_at DESC LIMIT 30' || true
+  fi
   compose --profile s3 down --volumes --remove-orphans
 }
 trap cleanup EXIT
@@ -75,10 +82,16 @@ else
   compose restart api
   compose up --build --wait worker
   compose run --rm -e PROCESSING_ERROR_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^Test(ProcessingErrors|ExpiredQueueNotFetched)$' -count=1 -v ./integration
+  # Fail an image attempt against genuinely unavailable storage, then restore it.
+  compose stop minio
+  compose run --rm -e STORAGE_UNAVAILABLE_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestProcessingStorageUnavailable$' -count=1 -v ./integration
+  compose up --wait minio
+  compose run --rm storage-init
   compose run --rm -e PROCESSING_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestProcessing$' -count=1 ./integration
   compose restart fetch-source
   export PLAYWRIGHT_SOURCE_ADMIN="http://$(compose port fetch-source 8082)"
-  pnpm --dir web test:e2e --grep @errors
+  # A held source in the deletion test occupies the stack's only worker.
+  pnpm --dir web test:e2e --grep @errors --workers=1
   pnpm --dir web test:e2e --grep @processing --grep-invert @errors
   if [ "$phase" = 2 ]; then
     compose --profile s3 up --wait minio

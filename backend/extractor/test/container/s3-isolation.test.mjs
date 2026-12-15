@@ -10,7 +10,7 @@ test("Node cannot connect to S3 and receives no storage credentials", async () =
     socket.once("connect", () => { socket.destroy(); resolve(); });
     socket.once("error", reject);
   }), "direct S3 connection unexpectedly succeeded");
-  for (const name of Object.keys(process.env)) {
-    assert.ok(!/^(AWS_|S3_TEST_|MINIO_|DATABASE_URL$|PGPASSWORD$)/.test(name), `unexpected credential setting: ${name}`);
+  for (const name of Object.keys(process.env).filter((name)=>name!=="S3_IP")) {
+    assert.ok(!/^(AWS_|S3_|MINIO_|DATABASE_URL$|PGPASSWORD$)/.test(name), `unexpected credential setting: ${name}`);
   }
 });

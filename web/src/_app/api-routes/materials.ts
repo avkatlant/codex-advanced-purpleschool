@@ -36,6 +36,7 @@ export async function forwardMaterials(request: Request, suffix = "") {
         ...headers,
         "Content-Type":
           response.headers.get("content-type") ?? "application/json",
+        "X-Content-Type-Options": "nosniff",
       },
     });
   } catch {

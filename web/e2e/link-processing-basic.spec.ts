@@ -395,7 +395,7 @@ test("@processing saves slow and second articles, survives navigation and reads 
   await expect(page.getByRole("article")).not.toContainText("МЕНЮ_САЙТА");
   const response = await page.request.get(`/materials/${id}`);
   expect(response.headers()["content-security-policy"]).toContain(
-    "img-src 'none'",
+    "img-src 'self'",
   );
   expect(response.headers()["content-security-policy"]).toContain("'nonce-");
   const tables: { id: string; length: number }[] = [];
@@ -424,7 +424,72 @@ test("@processing saves slow and second articles, survives navigation and reads 
       .toBe("ready");
     tables.push({ id: material.id, length });
   }
+  const illustrations: { id: string; path: string; bytes: Buffer }[] = [];
+  for (const kind of [
+    "normal",
+    "lazy",
+    "srcset",
+    "picture",
+    "combined",
+    "div-normal",
+    "div-lazy",
+    "div-srcset",
+    "div-picture",
+    "div-combined",
+  ]) {
+    const saved = await page.request.post("/api/materials", {
+      headers: { Origin: origin },
+      data: {
+        url: `http://source.test/processing/images-${kind}/offline-${randomUUID()}`,
+      },
+    });
+    expect(saved.status()).toBe(201);
+    const { material } = await saved.json();
+    await expect
+      .poll(
+        async () =>
+          (
+            await (
+              await page.request.get(`/api/materials/${material.id}/content`)
+            ).json()
+          ).quality,
+        { timeout: 20_000 },
+      )
+      .toBe("complete");
+    const path = `/api/materials/${material.id}/resources/1-1`;
+    const response = await page.request.get(path);
+    expect(response.status()).toBe(200);
+    illustrations.push({ id: material.id, path, bytes: await response.body() });
+  }
   expect((await page.request.post(`${admin}/stop`)).status()).toBe(200);
+  for (const item of illustrations) {
+    const response = await page.request.get(item.path);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+    expect(response.headers()["content-type"]).toBe("image/png");
+    expect(await response.body()).toEqual(item.bytes);
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/materials/${item.id}`);
+      const image = page.getByRole("img", { name: "Описание" });
+      await expect(image).toBeVisible();
+      await expect
+        .poll(() =>
+          image.evaluate((node) => (node as HTMLImageElement).naturalWidth),
+        )
+        .toBeGreaterThan(0);
+      await expect(
+        page.getByText("Подпись иллюстрации", { exact: true }),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+    }
+  }
+  await page.goto(`/materials/${id}`);
+
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({
       width,
@@ -491,8 +556,21 @@ test("@processing saves slow and second articles, survives navigation and reads 
   expect(outgoing).toEqual([]);
   const other = await browser.newContext({ baseURL: origin });
   try {
+    for (const item of illustrations)
+      expect((await other.request.get(item.path)).status()).toBe(401);
     const otherPage = await other.newPage();
     await account(otherPage);
+    for (const item of illustrations)
+      expect((await other.request.get(item.path)).status()).toBe(404);
+    const removed = illustrations[0];
+    expect(
+      (
+        await page.request.delete(`/api/materials/${removed.id}`, {
+          headers: { Origin: origin },
+        })
+      ).status(),
+    ).toBe(204);
+    expect((await page.request.get(removed.path)).status()).toBe(404);
     expect(
       (await other.request.get(`/api/materials/${id}/content`)).status(),
     ).toBe(404);
