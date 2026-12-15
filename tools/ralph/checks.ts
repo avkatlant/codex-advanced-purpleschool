@@ -1,11 +1,11 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { formatCommand, mustRun, runCommand, type Command, type Context } from './exec.ts';
 
-export async function runChecks(context: Context, commands: Command[], path: string): Promise<boolean> {
+export async function runChecks(context: Context, commands: Command[], path: string, requireChanges = true): Promise<boolean> {
   writeFileSync(path, '');
   const changed = await mustRun(context, ['git', 'status', '--porcelain']);
-  appendFileSync(path, changed ? `${changed}\n` : 'FAIL: working tree has no changes\n');
-  let green = Boolean(changed);
+  appendFileSync(path, changed ? `${changed}\n` : requireChanges ? 'FAIL: working tree has no changes\n' : 'Merge keeps the current tree\n');
+  let green = !requireChanges || Boolean(changed);
   for (const command of commands) {
     appendFileSync(path, `\n$ ${formatCommand(command)}\n`);
     const result = await runCommand(context, command, {

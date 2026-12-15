@@ -82,3 +82,19 @@ test("deadline cancels a stalled response without retry; failures reveal no sour
   assert.deepEqual(await load("http://broken.test/?secret=hidden"),{status:502,body:{code:"dns_failed"}});
   assert.equal((await load("http://source.test/ok",-1)).body.code,"deadline_exceeded");
 });
+
+test("image bytes, MIME and decompression use the same validated egress with exact size bounds",async()=>{
+  const image=async(path)=>{
+    const response=await fetch(endpoint+'/load',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:'http://source.test'+path,kind:'image',deadline:new Date(Date.now()+8000).toISOString()})});
+    return {status:response.status,body:await response.json()};
+  };
+  for(const path of ['/images/ok.png','/images/gzip.png']) {
+    const result=await image(path+'?size='+MAX_HTML);
+    assert.equal(result.status,200);
+    assert.equal(Buffer.from(result.body.body_base64,'base64').length,MAX_HTML);
+    assert.equal((await image(path+'?size='+(MAX_HTML+1))).status,413);
+  }
+  for(const path of ['/images/wrong.png','/images/fake.png']) assert.equal((await image(path)).status,502);
+  assert.equal((await image('/images/redirect?to=http://127.0.0.1/blocked')).status,403);
+  assert.equal((await image('/images/redirect?to=/images/ok.png')).status,200);
+});

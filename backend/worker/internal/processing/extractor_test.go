@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const version = "html-v1/readability-0.6.0/jsdom-31.0.1/dompurify-3.5.1"
+const version = "html-v3/readability-0.6.0/jsdom-31.0.1/dompurify-3.5.1"
 
 func validResult(job Job) map[string]any {
 	html := "<p>Проверочная статья</p>"
@@ -27,7 +27,7 @@ func TestExtractorContract(t *testing.T) {
 		patch map[string]any
 		raw   string
 	}{
-		{name: "valid"}, {name: "version", patch: map[string]any{"protocol_version": 2}}, {name: "material", patch: map[string]any{"material_id": "wrong"}}, {name: "attempt", patch: map[string]any{"attempt_no": 2}}, {name: "extractor", patch: map[string]any{"extractor_version": "unknown"}}, {name: "empty", patch: map[string]any{"html": ""}}, {name: "checksum", patch: map[string]any{"html_sha256": strings.Repeat("0", 64)}}, {name: "quality", patch: map[string]any{"quality": "partial"}}, {name: "diagnostic", patch: map[string]any{"diagnostics": []string{"loss"}}}, {name: "title", patch: map[string]any{"title": ""}}, {name: "type", patch: map[string]any{"content_type": "application/javascript"}}, {name: "url", patch: map[string]any{"final_url": "file:///secret"}}, {name: "truncated", raw: `{"protocol_version":1`}, {name: "trailing", raw: `{} {}`}, {name: "oversize", raw: strings.Repeat("x", 1048577)},
+		{name: "valid"}, {name: "version", patch: map[string]any{"protocol_version": 2}}, {name: "material", patch: map[string]any{"material_id": "wrong"}}, {name: "attempt", patch: map[string]any{"attempt_no": 2}}, {name: "extractor", patch: map[string]any{"extractor_version": "unknown"}}, {name: "empty", patch: map[string]any{"html": ""}}, {name: "checksum", patch: map[string]any{"html_sha256": strings.Repeat("0", 64)}}, {name: "quality", patch: map[string]any{"quality": "unknown"}}, {name: "partial-empty", patch: map[string]any{"quality": "partial"}}, {name: "partial-valid", patch: map[string]any{"quality": "partial", "diagnostics": []string{"teaser", "structure_loss"}}}, {name: "partial-unknown", patch: map[string]any{"quality": "partial", "diagnostics": []string{"secret"}}}, {name: "partial-duplicate", patch: map[string]any{"quality": "partial", "diagnostics": []string{"teaser", "teaser"}}}, {name: "diagnostic", patch: map[string]any{"diagnostics": []string{"loss"}}}, {name: "title", patch: map[string]any{"title": ""}}, {name: "type", patch: map[string]any{"content_type": "application/javascript"}}, {name: "url", patch: map[string]any{"final_url": "file:///secret"}}, {name: "truncated", raw: `{"protocol_version":1`}, {name: "trailing", raw: `{} {}`}, {name: "oversize", raw: strings.Repeat("x", maxTransport+1)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			calls := 0
@@ -60,7 +60,7 @@ func TestExtractorContract(t *testing.T) {
 			if calls != 1 {
 				t.Fatal("extractor called more than once")
 			}
-			if test.name == "valid" {
+			if test.name == "valid" || test.name == "partial-valid" {
 				if code != "" || result.HTML == "" {
 					t.Fatal(code)
 				}

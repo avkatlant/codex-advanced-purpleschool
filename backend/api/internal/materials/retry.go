@@ -67,7 +67,8 @@ func Retry(db *pgxpool.Pool) http.HandlerFunc {
 			auth.WriteError(w, 500, "internal_error")
 			return
 		}
-		if result.AttemptNo != int(input.Expected) || result.Status != "error" {
+		retryable := result.Status == "error" || (result.Status == "ready" && result.Quality == "partial")
+		if result.AttemptNo != int(input.Expected) || !retryable {
 			auth.WriteError(w, 409, "retry_conflict")
 			return
 		}

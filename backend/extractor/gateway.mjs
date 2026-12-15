@@ -14,6 +14,22 @@ import {
 } from "./policy.mjs";
 import { createService, MAX_HTML } from "./service.mjs";
 
+// Reject active formats (including SVG); MIME must match the decoded signature.
+function imageType(bytes) {
+  if (bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")))
+    return "image/png";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)
+    return "image/jpeg";
+  if (["GIF87a", "GIF89a"].includes(bytes.subarray(0, 6).toString()))
+    return "image/gif";
+  if (
+    bytes.subarray(0, 4).toString() === "RIFF" &&
+    bytes.subarray(8, 12).toString() === "WEBP"
+  )
+    return "image/webp";
+  return "";
+}
+
 function byteLimit(maximum) {
   let size = 0;
   return new Transform({
@@ -24,7 +40,7 @@ function byteLimit(maximum) {
   });
 }
 
-function request(target, address, { signal, ca, port }) {
+function request(target, address, { signal, ca, port, kind }) {
   const hostname = target.hostname.replace(/^\[|\]$/g, "");
   return new Promise((resolve, reject) => {
     const transport = target.protocol === "https:" ? https : http;
@@ -39,7 +55,10 @@ function request(target, address, { signal, ca, port }) {
         signal,
         headers: {
           Host: target.host,
-          Accept: "text/html, application/xhtml+xml",
+          Accept:
+            kind === "image"
+              ? "image/png, image/jpeg, image/gif, image/webp"
+              : "text/html, application/xhtml+xml",
           "Accept-Encoding": "gzip, deflate, br",
           Connection: "close",
         },
@@ -63,7 +82,9 @@ export function createGateway({
   ca,
   port,
 } = {}) {
-  return createService("/fetch", async ({ url }, signal) => {
+  return createService("/fetch", async ({ url, kind }, signal) => {
+    if (kind !== undefined && kind !== "image")
+      throw new FetchError("invalid_request");
     let target = parseTarget(url);
     for (let hop = 0; hop <= 5; hop++) {
       const hostname = target.hostname.replace(/^\[|\]$/g, "");
@@ -87,6 +108,7 @@ export function createGateway({
         signal,
         ca,
         port,
+        kind,
       });
       if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
         const location = response.headers.location;
@@ -106,9 +128,11 @@ export function createGateway({
       }
       const contentType = response.headers["content-type"] ?? "";
       if (
-        !["text/html", "application/xhtml+xml"].includes(
-          contentType.split(";")[0].trim().toLowerCase(),
-        )
+        !(
+          kind === "image"
+            ? ["image/png", "image/jpeg", "image/gif", "image/webp"]
+            : ["text/html", "application/xhtml+xml"]
+        ).includes(contentType.split(";")[0].trim().toLowerCase())
       ) {
         response.destroy();
         throw new FetchError("unsupported_type");
@@ -139,10 +163,16 @@ export function createGateway({
         }),
       );
       await pipeline(streams, { signal });
+      const bytes = Buffer.concat(chunks);
+      if (
+        kind === "image" &&
+        imageType(bytes) !== contentType.split(";")[0].trim().toLowerCase()
+      )
+        throw new FetchError("unsupported_type");
       return {
         final_url: target.href,
         content_type: contentType,
-        body_base64: Buffer.concat(chunks).toString("base64"),
+        body_base64: bytes.toString("base64"),
       };
     }
   });

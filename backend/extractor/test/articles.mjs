@@ -9,6 +9,47 @@ export const articles = {
   "/many-nodes": `<html><body><article>${"<span>x</span>".repeat(5000)}</article></body></html>`,
   "/image": `<html><title>Иллюстрация</title><body><article><p>${paragraph}</p><img src="/forbidden-resource"><p>${paragraph}</p></article></body></html>`,
 };
-for (const length of [24,25]) articles[`/table-${length}`] = `<html><title>Таблица</title><body><h1>Таблица</h1><table><thead><tr><th>D</th><th>A</th><th>B</th></tr></thead><tbody>${Array.from({length:3},()=>`<tr><td>${"x".repeat(length)}</td><td>9000</td><td>8000</td></tr>`).join("")}</tbody></table></body></html>`;
+// A single trusted article surrounds the tables; unrelated site tables stay outside.
+for (const length of [24,25,200]) articles[`/table-${length}`] = `<html><title>Таблица ${length}</title><body><table><tr><td>ПОСТОРОННЯЯ_ТАБЛИЦА</td></tr></table><article><h1>Таблица ${length}</h1><p>${paragraph}</p><h2>Данные</h2><table><caption>Измерения</caption><thead><tr><th scope="col">Строка</th><th>D</th><th>A</th><th>B</th>${length === 200 ? "<th>Дополнение</th>".repeat(8) : ""}</tr></thead><tbody>${Array.from({length:3},(_,i)=>`<tr><th scope="row">${i+1}</th><td>${"x".repeat(length)}<ul><li>Вложенный пункт</li></ul></td><td>9000</td><td>8000</td>${length === 200 ? "<td>Широкая таблица</td>".repeat(8) : ""}</tr>`).join("")}</tbody></table><p>После таблицы.</p></article></body></html>`;
+// Preserve the original table-only 24/25 regression from phase 1 as well.
+for (const length of [24,25]) articles[`/bare-table-${length}`] = `<html><title>Таблица</title><body><h1>Таблица</h1><table><thead><tr><th>D</th><th>A</th><th>B</th></tr></thead><tbody>${Array.from({length:3},()=>`<tr><td>${"x".repeat(length)}</td><td>9000</td><td>8000</td></tr>`).join("")}</tbody></table></body></html>`;
+articles["/teaser"] = '<html><title>Анонс</title><article><h1>Анонс</h1><p>Короткий анонс полезной статьи.</p><a rel="next" href="/full">Читать далее</a></article></html>';
+articles["/partial"] = '<html><title>Доступная часть</title><article><h1>Доступная часть</h1><p>Первый раздел статьи о сохранении знаний. Его можно прочитать без подписки.</p><div class="paywall">Для продолжения оформите подписку</div></article></html>';
+articles["/loss"] = `<html><title>Потеря структуры</title><article><h1>Потеря структуры</h1><p>${paragraph}</p><video src="/forbidden-resource"></video></article></html>`;
+articles["/login"] = '<html><title>Войти</title><main><h1>Войти</h1><form><input name="password" type="password"><button>Войти</button></form></main></html>';
+articles["/subscription"] = '<html><title>Подписка</title><main><h1>Оформите подписку</h1><div class="paywall">Для продолжения оформите подписку</div><form><button>Оплатить</button></form></main></html>';
+articles["/challenge"] = '<html><title>Проверка</title><main><div id="challenge">Подтвердите, что вы человек</div></main></html>';
+articles["/home"] = '<html><title>Главная</title><main><h1>Главная</h1><p>Добро пожаловать на наш сайт.</p><a href="/about">О нас</a></main></html>';
+articles["/publications"] = '<html><title>Публикации</title><main><h1>Публикации</h1><article><h2><a href="/one">Первая</a></h2><p>Описание первой публикации.</p></article><article><h2><a href="/two">Вторая</a></h2><p>Описание второй публикации.</p></article></main></html>';
+articles["/base"] = '<html><head><title>Ссылки</title><base href="https://source.test/final/"></head><article><p>Короткая полноценная статья со ссылкой.</p><a href="relative">Подробнее</a><a href="javascript:alert(1)">Опасная</a></article></html>';
+articles["/unsafe-base"] = articles["/base"].replace('https://source.test/final/', 'javascript:alert(1)');
 
 export const attacks = `<p style="color:red" onclick="alert(1)">Безопасный текст</p><script>alert(1)</script><style>body{display:none}</style><form action="https://evil.invalid"><input name="password"></form><iframe src="https://evil.invalid"></iframe><svg><a xlink:href="javascript:alert(1)">bad</a></svg><math><mtext><img src=x onerror=alert(1)></mtext></math><img src="https://evil.invalid/a"><a href="javascript:alert(1)">bad</a><a href="data:text/html,test">data</a><a href="https://example.com/">safe</a><pre><code>x = 1</code></pre>`;
+
+// Each source selection mode has a distinct fixture and a combined article.
+const imageVariants = {
+  normal: '<img src="/images/ok.png" alt="Описание">',
+  lazy: '<img src="/images/placeholder.png" data-src="/images/ok.png" alt="Описание">',
+  srcset: '<img src="/images/placeholder.png" srcset="/images/small.png 320w, /images/ok.png 1280w" alt="Описание">',
+  picture: '<picture><source type="image/svg+xml" srcset="/images/unsafe.svg"><source type="image/png" srcset="/images/small.png 1x, /images/ok.png 2x"><img src="/images/placeholder.png" alt="Описание"></picture>',
+  combined: '<picture><source type="image/png" data-srcset="ok.png 2x, small.png 1x"><img src="data:image/gif;base64,AAAA" data-src="placeholder.png" alt="Описание"></picture>',
+  missing: '<img src="/images/missing.png" alt="Описание">',
+};
+for (const [kind, markup] of Object.entries(imageVariants)) articles['/images-'+kind] = `<html><head><title>Иллюстрации</title>${kind==='combined'?'<base href="http://source.test/images/">':''}</head><body><article><h1>Иллюстрации</h1><p>${paragraph}</p><figure>${markup}<figcaption>Подпись иллюстрации</figcaption></figure><p>${paragraph}</p></article></body></html>`;
+articles['/images-retry'] = articles['/images-normal'].replace(imageVariants.normal, imageVariants.normal + imageVariants.missing);
+articles['/images-all'] = articles['/images-normal'].replace(imageVariants.normal, Object.values(imageVariants).slice(0,4).join(''));
+articles['/images-unsafe'] = articles['/images-normal'].replace('/images/ok.png','http://127.0.0.1/blocked');
+articles['/images-unsafe-base'] = articles['/images-normal'].replace('<title>', '<base href="javascript:alert(1)"><title>');
+articles['/images-userinfo'] = articles['/images-normal'].replace('/images/ok.png','http://user:pass@source.test/images/ok.png');
+articles['/images-private-base'] = articles['/images-normal'].replace('<title>', '<base href="http://127.0.0.1/"><title>').replace('/images/ok.png','blocked');
+
+articles['/path/article'] = articles['/images-normal'].replace('/images/ok.png','../images/ok.png');
+articles['/images-mixed'] = articles['/images-normal'].replace('/images/ok.png','http://mixed.test/blocked');
+articles['/images-scheme'] = articles['/images-normal'].replace('/images/ok.png','file:///etc/passwd');
+articles['/images-redirect'] = articles['/images-normal'].replace('/images/ok.png','/images/redirect?to=http://127.0.0.1/blocked');
+
+// Exercise Readability selection instead of the semantic article/main recovery path.
+for (const kind of ['normal','lazy','srcset','picture','combined','missing']) {
+  articles['/images-div-'+kind] = articles['/images-'+kind].replace('<article>','<div class="article-content">').replace('</article>','</div>');
+}
+articles['/images-div-loss'] = articles['/images-div-normal'].replace('</body>', '<div class="sidebar"><img src="/images/removed.png" alt="Второстепенная"></div></body>');

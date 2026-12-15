@@ -200,6 +200,14 @@ test("reader exposes loading, not_ready, read failure, missing and expired sessi
 }) => {
   await account(page);
   const id = randomUUID();
+  const material = {
+    ...card(id, 1, "ready", "Статья для чтения"),
+    published_copy_id: randomUUID(),
+    published_attempt_no: 1,
+  };
+  await page.route(`**/api/materials/${id}`, (route) =>
+    route.fulfill({ json: { material } }),
+  );
   let status = 409;
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
@@ -218,6 +226,9 @@ test("reader exposes loading, not_ready, read failure, missing and expired sessi
       });
     return route.fulfill({
       json: {
+        id: material.published_copy_id,
+        attempt_no: material.published_attempt_no,
+        material,
         title: "Статья для чтения",
         html: "<p>Сохранённый текст.</p>",
         final_url: "https://example.com/article",
@@ -273,6 +284,19 @@ test("Next.js personal routes require a session, enforce origin and keep owner i
   });
   expect(saved.status()).toBe(201);
   const { material } = await saved.json();
+  const detailPath = `/api/materials/${material.id}`;
+  const detail = await page.request.get(detailPath);
+  expect(detail.status()).toBe(200);
+  expect(detail.headers()["cache-control"]).toBe("no-store");
+  expect(detail.headers()["x-content-type-options"]).toBe("nosniff");
+  const metadata = await detail.json();
+  expect(metadata.material).toMatchObject({
+    id: material.id,
+    attempt_no: 1,
+    original_url: material.original_url,
+  });
+  expect(metadata.copy).toBeNull();
+  expect(metadata).not.toHaveProperty("html");
   const path = `/api/materials/${material.id}/content`;
   expect((await page.request.get(path)).status()).toBe(409);
   for (const bad of ["", "null", "https://attacker.example"]) {
@@ -287,6 +311,9 @@ test("Next.js personal routes require a session, enforce origin and keep owner i
   }
   const other = await browser.newContext({ baseURL: origin });
   try {
+    const guestDetail = await other.request.get(detailPath);
+    expect(guestDetail.status()).toBe(401);
+    expect(guestDetail.headers()["cache-control"]).toBe("no-store");
     expect((await other.request.get(path)).status()).toBe(401);
     expect(
       (
@@ -302,6 +329,9 @@ test("Next.js personal routes require a session, enforce origin and keep owner i
       otherPage.getByRole("heading", { name: "Войдите для чтения" }),
     ).toBeVisible();
     await account(otherPage);
+    const foreignDetail = await other.request.get(detailPath);
+    expect(foreignDetail.status()).toBe(404);
+    expect(foreignDetail.headers()["cache-control"]).toBe("no-store");
     const denied = await other.request.get(path);
     expect(denied.status()).toBe(404);
     expect(denied.headers()["cache-control"]).toBe("no-store");
@@ -316,13 +346,23 @@ test("Next.js personal routes require a session, enforce origin and keep owner i
   } finally {
     await other.close();
   }
+  expect(
+    (
+      await page.request.delete(detailPath, {
+        headers: { Origin: origin },
+      })
+    ).status(),
+  ).toBe(204);
+  const deletedDetail = await page.request.get(detailPath);
+  expect(deletedDetail.status()).toBe(404);
+  expect(deletedDetail.headers()["cache-control"]).toBe("no-store");
 });
 
 test("@processing saves slow and second articles, survives navigation and reads the real sanitized copy after source shutdown", async ({
   page,
   browser,
 }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(180_000);
   const admin = process.env.PLAYWRIGHT_SOURCE_ADMIN;
   expect(
     admin,
@@ -395,10 +435,101 @@ test("@processing saves slow and second articles, survives navigation and reads 
   await expect(page.getByRole("article")).not.toContainText("МЕНЮ_САЙТА");
   const response = await page.request.get(`/materials/${id}`);
   expect(response.headers()["content-security-policy"]).toContain(
-    "img-src 'none'",
+    "img-src 'self'",
   );
   expect(response.headers()["content-security-policy"]).toContain("'nonce-");
+  const tables: { id: string; length: number }[] = [];
+  for (const length of [24, 25, 200]) {
+    const saved = await page.request.post("/api/materials", {
+      headers: { Origin: origin },
+      data: {
+        url: `http://source.test/processing/table-${length}/offline-${randomUUID()}`,
+      },
+    });
+    expect(saved.status()).toBe(201);
+    const { material } = await saved.json();
+    await expect
+      .poll(
+        async () =>
+          (
+            await (
+              await page.request.post("/api/materials/statuses", {
+                headers: { Origin: origin },
+                data: { ids: [material.id] },
+              })
+            ).json()
+          ).items[0].status,
+        { timeout: 20_000 },
+      )
+      .toBe("ready");
+    tables.push({ id: material.id, length });
+  }
+  const illustrations: { id: string; path: string; bytes: Buffer }[] = [];
+  for (const kind of [
+    "normal",
+    "lazy",
+    "srcset",
+    "picture",
+    "combined",
+    "div-normal",
+    "div-lazy",
+    "div-srcset",
+    "div-picture",
+    "div-combined",
+  ]) {
+    const saved = await page.request.post("/api/materials", {
+      headers: { Origin: origin },
+      data: {
+        url: `http://source.test/processing/images-${kind}/offline-${randomUUID()}`,
+      },
+    });
+    expect(saved.status()).toBe(201);
+    const { material } = await saved.json();
+    await expect
+      .poll(
+        async () =>
+          (
+            await (
+              await page.request.get(`/api/materials/${material.id}/content`)
+            ).json()
+          ).quality,
+        { timeout: 20_000 },
+      )
+      .toBe("complete");
+    const path = `/api/materials/${material.id}/resources/1-1`;
+    const response = await page.request.get(path);
+    expect(response.status()).toBe(200);
+    illustrations.push({ id: material.id, path, bytes: await response.body() });
+  }
   expect((await page.request.post(`${admin}/stop`)).status()).toBe(200);
+  for (const item of illustrations) {
+    const response = await page.request.get(item.path);
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toBe("no-store");
+    expect(response.headers()["content-type"]).toBe("image/png");
+    expect(await response.body()).toEqual(item.bytes);
+    for (const width of [390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/materials/${item.id}`);
+      const image = page.getByRole("img", { name: "Описание" });
+      await expect(image).toBeVisible();
+      await expect
+        .poll(() =>
+          image.evaluate((node) => (node as HTMLImageElement).naturalWidth),
+        )
+        .toBeGreaterThan(0);
+      await expect(
+        page.getByText("Подпись иллюстрации", { exact: true }),
+      ).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+    }
+  }
+  await page.goto(`/materials/${id}`);
+
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({
       width,
@@ -416,6 +547,43 @@ test("@processing saves slow and second articles, survives navigation and reads 
       fullPage: true,
     });
   }
+  // Actual HTTP and HTTPS listeners are stopped above, not mocked browser requests.
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const table of tables) {
+      await page.goto(`/materials/${table.id}`);
+      await expect(
+        page.getByRole("heading", { name: "Данные", exact: true }),
+      ).toBeVisible();
+      const content = page.getByRole("article");
+      await expect(
+        content
+          .locator("tbody tr")
+          .first()
+          .locator("td")
+          .filter({ hasNotText: "Широкая таблица" }),
+      ).toHaveText([
+        `${"x".repeat(table.length)}Вложенный пункт`,
+        "9000",
+        "8000",
+      ]);
+      await expect(content.locator("thead th").first()).toHaveText("Строка");
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      await page.screenshot({
+        path: `../tmp/playwright/visual/html-offline-${table.length}-${viewport.width}.png`,
+        fullPage: true,
+      });
+    }
+  }
+  await page.goto(`/materials/${id}`);
   await page.getByRole("link", { name: "К списку статей" }).click();
   await expect(page).toHaveURL(`${origin}/`);
   await page
@@ -428,8 +596,21 @@ test("@processing saves slow and second articles, survives navigation and reads 
   expect(outgoing).toEqual([]);
   const other = await browser.newContext({ baseURL: origin });
   try {
+    for (const item of illustrations)
+      expect((await other.request.get(item.path)).status()).toBe(401);
     const otherPage = await other.newPage();
     await account(otherPage);
+    for (const item of illustrations)
+      expect((await other.request.get(item.path)).status()).toBe(404);
+    const removed = illustrations[0];
+    expect(
+      (
+        await page.request.delete(`/api/materials/${removed.id}`, {
+          headers: { Origin: origin },
+        })
+      ).status(),
+    ).toBe(204);
+    expect((await page.request.get(removed.path)).status()).toBe(404);
     expect(
       (await other.request.get(`/api/materials/${id}/content`)).status(),
     ).toBe(404);

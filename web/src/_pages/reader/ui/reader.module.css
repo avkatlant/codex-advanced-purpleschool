@@ -43,6 +43,21 @@
   line-height: 1.75;
 }
 
+.content img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.content figure {
+  margin: 24px 0;
+}
+
+.content figcaption {
+  color: var(--muted);
+  font-size: 1rem;
+}
+
 .content pre {
   overflow-x: auto;
   padding: 16px;
@@ -53,4 +68,40 @@
   margin-inline: 0;
   padding-left: 20px;
   border-left: 3px solid var(--line);
+}
+
+.warning {
+  margin-block: 24px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.warning p {
+  margin-block: 0 12px;
+}
+
+.content div[role="region"] {
+  max-width: 100%;
+  overflow-x: auto;
+  margin-block: 24px;
+}
+
+.content table {
+  border-collapse: collapse;
+  min-width: 100%;
+}
+
+.content th,
+.content td {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  min-width: 8rem;
+}
+
+.content caption {
+  text-align: start;
+  font-weight: 600;
 }

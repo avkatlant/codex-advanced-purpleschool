@@ -7,10 +7,11 @@ case "$mode" in
   test|record|api) ;;
   *) echo "Unknown mode: $mode" >&2; exit 1 ;;
 esac
-if [ "${PHASE:-1}" != 1 ]; then
-  echo "Only the implemented part of phase 1 is supported" >&2
-  exit 1
-fi
+phase=${PHASE:-1}
+case "$phase" in
+  1|2) ;;
+  *) echo "Only phases 1 and 2 are supported" >&2; exit 1 ;;
+esac
 if [ "$mode" = record ] && [ -z "${SPEC:-}" ]; then
   echo "Specify SPEC=<file.spec.ts>" >&2
   exit 1
@@ -18,11 +19,22 @@ fi
 
 # Each invocation owns only its disposable stack; development services are untouched.
 project="readlater-test-$$"
+# Do not reuse development credentials, even when running phase 1 or API-only tests.
+S3_TEST_ROOT_USER=$(openssl rand -hex 16)
+S3_TEST_ROOT_PASSWORD=$(openssl rand -hex 32)
+export S3_TEST_ROOT_USER S3_TEST_ROOT_PASSWORD
 compose() {
-  docker compose -p "$project" -f compose.test.yaml "$@"
+  docker compose --env-file /dev/null -p "$project" -f compose.test.yaml "$@"
 }
 cleanup() {
-  compose down --remove-orphans
+  result=$?
+  if [ "$result" -ne 0 ]; then
+    compose ps -a || true
+    compose logs --no-color --tail 200 worker extractor fetch-egress || true
+    compose exec -T postgres psql -U readlater_test -d readlater_test -c \
+      'SELECT attempt_no,status,error_code,error_stage,requested_at,started_at,deadline_at,finished_at FROM material_attempts ORDER BY requested_at DESC LIMIT 30' || true
+  fi
+  compose --profile s3 down --volumes --remove-orphans
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -70,9 +82,30 @@ else
   compose restart api
   compose up --build --wait worker
   compose run --rm -e PROCESSING_ERROR_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^Test(ProcessingErrors|ExpiredQueueNotFetched)$' -count=1 -v ./integration
+  # Fail an image attempt against genuinely unavailable storage, then restore it.
+  compose stop minio
+  compose run --rm -e STORAGE_UNAVAILABLE_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestProcessingStorageUnavailable$' -count=1 -v ./integration
+  compose up --wait minio
+  compose run --rm storage-init
   compose run --rm -e PROCESSING_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestProcessing$' -count=1 ./integration
   compose restart fetch-source
   export PLAYWRIGHT_SOURCE_ADMIN="http://$(compose port fetch-source 8082)"
-  pnpm --dir web test:e2e --grep @errors
+  # A held source in the deletion test occupies the stack's only worker.
+  pnpm --dir web test:e2e --grep @errors --workers=1
   pnpm --dir web test:e2e --grep @processing --grep-invert @errors
+  if [ "$phase" = 2 ]; then
+    compose --profile s3 up --wait minio
+    compose --profile s3 run --build --rm s3-tests
+    minio_id=$(compose --profile s3 ps -q minio)
+    test -n "$(docker inspect -f '{{index .HostConfig.Tmpfs "/data"}}' "$minio_id")"
+    test -z "$(docker inspect -f '{{range .Mounts}}{{if or (eq .Type "bind") (eq .Type "volume")}}persistent{{end}}{{end}}' "$minio_id")"
+    test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$minio_id")" = 0
+    test "$(docker inspect -f '{{len .NetworkSettings.Networks}}' "$minio_id")" = 1
+    storage_network=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.NetworkID}}{{end}}' "$minio_id")
+    test "$(docker network inspect -f '{{.Internal}}' "$storage_network")" = true
+    s3_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$minio_id")
+    for service in extractor fetch-egress; do
+      compose exec -T -e S3_IP="$s3_ip" "$service" node --test test/container/s3-isolation.test.mjs
+    done
+  fi
 fi

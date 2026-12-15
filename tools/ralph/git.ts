@@ -1,5 +1,18 @@
-import { appendFileSync } from 'node:fs';
-import { log, mustRun, runCommand, type Context } from './exec.ts';
+import { createHash } from 'node:crypto';
+import { readFileSync, lstatSync, readlinkSync, appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { log, mustRun, runCommand, type Command, type Context } from './exec.ts';
+
+type ResolveConflicts = () => Promise<void>;
+
+async function merge(context: Context, command: Command, resolveConflicts: ResolveConflicts): Promise<void> {
+  const result = await runCommand(context, command);
+  if (result.code === 0) return;
+  if (!await mustRun(context, ['git', 'diff', '--name-only', '--diff-filter=U'])) {
+    throw new Error(`Merge failed: ${result.stderr || result.stdout}`);
+  }
+  await resolveConflicts();
+}
 
 export async function assertClean(context: Context): Promise<void> {
   if (await mustRun(context, ['git', 'status', '--porcelain'])) {
@@ -28,7 +41,7 @@ export async function ensurePhaseBranch(context: Context, branch: string): Promi
   if (!remote) await mustRun(context, ['git', 'push', '-u', 'origin', branch]);
 }
 
-export async function startIssueBranch(context: Context, phase: string, number: number): Promise<void> {
+export async function startIssueBranch(context: Context, phase: string, number: number, resolveConflicts: ResolveConflicts): Promise<void> {
   await assertClean(context);
   const branch = `issue-${number}`;
   const local = await exists(context, `refs/heads/${branch}`);
@@ -39,7 +52,7 @@ export async function startIssueBranch(context: Context, phase: string, number: 
     await mustRun(context, ['git', 'switch', branch]);
     if (remote) await mustRun(context, ['git', 'merge', '--ff-only', `origin/${branch}`]);
   }
-  await mustRun(context, ['git', 'merge', '--no-edit', phase]);
+  await merge(context, ['git', 'merge', '--no-edit', phase], resolveConflicts);
 }
 
 export async function commitIssue(context: Context, number: number, message: string, checkLog: string): Promise<boolean> {
@@ -67,10 +80,10 @@ export async function commitIssue(context: Context, number: number, message: str
   return true;
 }
 
-export async function mergeAndPush(context: Context, phase: string, number: number): Promise<void> {
+export async function mergeAndPush(context: Context, phase: string, number: number, resolveConflicts: ResolveConflicts): Promise<void> {
   await assertClean(context);
   await mustRun(context, ['git', 'switch', phase]);
-  await mustRun(context, ['git', 'merge', '--no-ff', `issue-${number}`, '-m', `Merge issue-${number} into ${phase}`]);
+  await merge(context, ['git', 'merge', '--no-ff', `issue-${number}`, '-m', `Merge issue-${number} into ${phase}`], resolveConflicts);
   await mustRun(context, ['git', 'push', 'origin', phase]);
 }
 
@@ -83,19 +96,44 @@ export async function parkBlockedChanges(context: Context, phase: string, number
   await mustRun(context, ['git', 'switch', phase]);
 }
 
-export async function ensurePhasePr(context: Context, phase: string, remaining: number[]): Promise<void> {
+export async function ensurePhasePr(context: Context, phase: string, body: string): Promise<void> {
   const prs = JSON.parse(await mustRun(context, [
     'gh', 'pr', 'list', '--head', phase, '--base', 'main', '--state', 'all', '--json', 'url',
   ]));
-  if (prs.length) { log(context, `Phase PR already exists: ${prs[0].url}`); return; }
+  if (prs.length) {
+    await mustRun(context, ['gh', 'pr', 'comment', prs[0].url, '--body', body]);
+    return;
+  }
   await mustRun(context, ['git', 'fetch', 'origin']);
   if (!await exists(context, `refs/remotes/origin/${phase}`)) return;
   const ref = `origin/${phase}`;
   if (!await mustRun(context, ['git', 'log', '--format=%H', `origin/main..${ref}`])) return;
-  const subjects = await mustRun(context, ['git', 'log', '--merges', '--format=%s', `origin/main..${ref}`]);
-  const numbers = [...new Set([...subjects.matchAll(/^Merge issue-(\d+) into /gm)].map(match => match[1]))];
-  const body = `Завершённые задачи:\n${numbers.map(number => `- #${number}`).join('\n') || '- Нет'}\n\n`
-    + `Оставшиеся открытые задачи:\n${remaining.map(number => `- #${number}`).join('\n') || '- Нет'}\n`;
   const url = await mustRun(context, ['gh', 'pr', 'create', '--base', 'main', '--head', phase, '--title', `Ralph: ${phase}`, '--body', body]);
   log(context, `Phase PR created: ${url}`);
+}
+
+export async function parkFailedChanges(context: Context, phase: string, number: number): Promise<string | undefined> {
+  let sha: string | undefined;
+  if (await mustRun(context, ['git', 'status', '--porcelain'])) {
+    await mustRun(context, ['git', 'stash', 'push', '--include-untracked', '-m', `ralph failed #${number}`]);
+    sha = await mustRun(context, ['git', 'rev-parse', 'stash@{0}']);
+    log(context, `Failed #${number} changes saved in stash ${sha}`);
+  }
+  await assertClean(context);
+  await mustRun(context, ['git', 'switch', phase]);
+  return sha;
+}
+export async function diffHash(context: Context): Promise<string> {
+  const hash = createHash('sha256');
+  const diff = await runCommand(context, ['git', 'diff', 'HEAD', '--binary', '--no-ext-diff', '--no-color']);
+  if (diff.code !== 0) throw new Error(`Cannot hash diff: ${diff.stderr}`);
+  hash.update(String(Buffer.byteLength(diff.stdout)) + ':'); hash.update(diff.stdout);
+  const paths = (await mustRun(context, ['git', 'ls-files', '--others', '--exclude-standard', '-z'])).split('\0').filter(Boolean).sort();
+  for (const path of paths) {
+    const file = join(context.cwd, path), stat = lstatSync(file);
+    hash.update(JSON.stringify([path, stat.mode]));
+    const content = stat.isSymbolicLink() ? Buffer.from(readlinkSync(file)) : readFileSync(file);
+    hash.update(String(content.length) + ':'); hash.update(content);
+  }
+  return hash.digest('hex');
 }

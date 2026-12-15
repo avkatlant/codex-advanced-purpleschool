@@ -67,56 +67,7 @@ func TestMaterialRetry(t *testing.T) {
 	}
 	request(owner, card.ID, `{"expected_attempt_no":2}`, api.baseURL, "application/json").expectError(t, 409, "retry_conflict")
 
-	// Concurrent clicks share the same expected attempt; exactly one may commit.
-	responses := make(chan loginResponse, 8)
-	errors := make(chan error, 8)
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Go(func() {
-			res, err := retryRequest(api, owner, card.ID, valid, api.baseURL, "application/json")
-			responses <- res
-			errors <- err
-		})
-	}
-	wg.Wait()
-	close(responses)
-	close(errors)
-	for err := range errors {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	accepted := 0
-	var retried materialCard
-	for res := range responses {
-		if res.http.StatusCode == 202 {
-			accepted++
-			var body struct {
-				Material materialCard `json:"material"`
-			}
-			res.decode(t, &body)
-			retried = body.Material
-		} else {
-			res.expectError(t, 409, "retry_conflict")
-		}
-	}
-	if accepted != 1 {
-		t.Fatalf("accepted %d concurrent retries", accepted)
-	}
-	if retried.ID != card.ID || retried.CreatedAt != card.CreatedAt || retried.AttemptNo != 2 || retried.Status != "processing" || retried.OriginalURL != card.OriginalURL {
-		t.Fatalf("retry changed identity or failed to start: %+v", retried)
-	}
-	var count int
-	var requested, deadline time.Time
-	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM material_attempts WHERE material_id=$1", card.ID).Scan(&count); err != nil || count != 2 {
-		t.Fatalf("attempt count %d: %v", count, err)
-	}
-	if err := db.QueryRow(t.Context(), "SELECT requested_at,deadline_at FROM material_attempts WHERE material_id=$1 AND attempt_no=2", card.ID).Scan(&requested, &deadline); err != nil {
-		t.Fatal(err)
-	}
-	if deadline.Sub(requested) != 180*time.Second || !deadline.Equal(retried.DeadlineAt) || !requested.After(card.CreatedAt) {
-		t.Fatal("retry did not get a fresh DB deadline")
-	}
+	checkConcurrentRetry(t, api, owner, card, 8)
 	// Discard the successful response as a client with a lost response would.
 	request(owner, card.ID, valid, api.baseURL, "application/json").expectError(t, 409, "retry_conflict")
 	if _, err := db.Exec(t.Context(), "UPDATE material_attempts SET status='failed' WHERE material_id=$1 AND attempt_no=2", card.ID); err != nil {
@@ -171,4 +122,61 @@ func TestMaterialRetryRollback(t *testing.T) {
 	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM material_attempts WHERE material_id=$1", card.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("unexpected jobs %d: %v", count, err)
 	}
+}
+
+func checkConcurrentRetry(t *testing.T, api loginTestAPI, owner *http.Cookie, card materialCard, clicks int) materialCard {
+	t.Helper()
+	db := contentDB(t)
+	valid := `{"expected_attempt_no":1}`
+	// Concurrent clicks share the same expected attempt; exactly one may commit.
+	responses := make(chan loginResponse, clicks)
+	errors := make(chan error, clicks)
+	var wg sync.WaitGroup
+	for range clicks {
+		wg.Go(func() {
+			res, err := retryRequest(api, owner, card.ID, valid, api.baseURL, "application/json")
+			responses <- res
+			errors <- err
+		})
+	}
+	wg.Wait()
+	close(responses)
+	close(errors)
+	for err := range errors {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	accepted := 0
+	var retried materialCard
+	for res := range responses {
+		if res.http.StatusCode == 202 {
+			accepted++
+			var body struct {
+				Material materialCard `json:"material"`
+			}
+			res.decode(t, &body)
+			retried = body.Material
+		} else {
+			res.expectError(t, 409, "retry_conflict")
+		}
+	}
+	if accepted != 1 {
+		t.Fatalf("accepted %d concurrent retries", accepted)
+	}
+	if retried.ID != card.ID || retried.CreatedAt != card.CreatedAt || retried.AttemptNo != 2 || retried.Status != "processing" || retried.OriginalURL != card.OriginalURL {
+		t.Fatalf("retry changed identity or failed to start: %+v", retried)
+	}
+	var count int
+	var requested, deadline time.Time
+	if err := db.QueryRow(t.Context(), "SELECT count(*) FROM material_attempts WHERE material_id=$1", card.ID).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("attempt count %d: %v", count, err)
+	}
+	if err := db.QueryRow(t.Context(), "SELECT requested_at,deadline_at FROM material_attempts WHERE material_id=$1 AND attempt_no=2", card.ID).Scan(&requested, &deadline); err != nil {
+		t.Fatal(err)
+	}
+	if deadline.Sub(requested) != 180*time.Second || !deadline.Equal(retried.DeadlineAt) || !requested.After(card.CreatedAt) {
+		t.Fatal("retry did not get a fresh DB deadline")
+	}
+	return retried
 }

@@ -28,12 +28,12 @@ export function validateExtraction(input) {
       throw new FetchError("invalid_request");
 }
 
-export async function extract(input, loaded, signal) {
+export async function extract(input, loaded, signal, proxyOrigin) {
   signal.throwIfAborted();
   if (Buffer.byteLength(loaded.body_base64, "base64") > input.limits.html_bytes)
     throw new FetchError("html_too_large");
   const worker = new Worker(new URL("./parse-worker.mjs", import.meta.url), {
-    workerData: { loaded, limits: input.limits },
+    workerData: { loaded, input, proxyOrigin },
     execArgv: [],
     resourceLimits: {
       maxOldGenerationSizeMb: 64,
@@ -72,7 +72,11 @@ export async function extract(input, loaded, signal) {
       ...parsed,
       html_sha256: createHash("sha256").update(parsed.html).digest("hex"),
     };
-    if (Buffer.byteLength(JSON.stringify(result)) > input.limits.output_bytes)
+    if (
+      Buffer.byteLength(JSON.stringify({ ...result, resources: [] })) >
+        input.limits.output_bytes ||
+      Buffer.byteLength(JSON.stringify(result)) > 30 * 1024 * 1024
+    )
       throw new FetchError("result_too_large");
     return result;
   } finally {

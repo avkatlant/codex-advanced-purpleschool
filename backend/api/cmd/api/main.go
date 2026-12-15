@@ -61,6 +61,7 @@ func run() error {
 	mux.HandleFunc("DELETE /v1/materials/{id}", materials.Delete(db))
 	mux.HandleFunc("GET /v1/materials/{id}", materials.Detail(db))
 	mux.HandleFunc("GET /v1/materials/{id}/content", materials.Content(db))
+	mux.HandleFunc("GET /v1/materials/{id}/resources/{resource}", materials.Resources(db, materials.NewS3Reader()))
 
 	server := &http.Server{
 		Addr:              addr,
