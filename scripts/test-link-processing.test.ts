@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+
+const root = resolve(import.meta.dirname, '..');
+
+function run(target: string, phase: string) {
+  mkdirSync(join(root, 'tmp/script-tests'), { recursive: true });
+  const directory = mkdtempSync(join(root, 'tmp/script-tests/run-'));
+  const log = join(directory, 'commands.log');
+  writeFileSync(log, '');
+  // Only command routing is under test; the real stack runs in make check/test.
+  for (const command of ['docker', 'pnpm']) {
+    writeFileSync(join(directory, command), `#!${process.execPath}
+const { appendFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+appendFileSync(process.env.SCRIPT_TEST_LOG, JSON.stringify(args) + '\\n');
+const format = args[args.indexOf('-f') + 1];
+if (args[0] === 'inspect') {
+  const values = {
+    '{{len .NetworkSettings.Networks}}': '1',
+    '{{.HostConfig.ReadonlyRootfs}} {{.Config.User}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}': 'true node 268435456 64',
+    '{{len .HostConfig.PortBindings}}': '0',
+    '{{index .HostConfig.Tmpfs "/data"}}': 'rw',
+  };
+  console.log(values[format] ?? (format.includes('.Mounts') ? '' : 'test-network'));
+} else if (args[0] === 'network') console.log('true');
+else if (args.includes('port')) console.log('127.0.0.1:12345');
+else if (args.includes('ps')) console.log('test-container');
+`, { mode: 0o755 });
+  }
+  const result = spawnSync('make', [target, `PHASE=${phase}`], {
+    cwd: root, encoding: 'utf8', timeout: 30000,
+    env: { ...process.env, PATH: `${directory}:${process.env.PATH}`, SCRIPT_TEST_LOG: log },
+  });
+  const calls: string[][] = readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+  return { result, calls };
+}
+
+for (const phase of ['1', '2', '3', '4', '99']) {
+  test(`make test accepts inherited PHASE=${phase} and keeps API-only checks`, () => {
+    const { result, calls } = run('test', phase);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.ok(calls.some(args => args.includes('api-tests')));
+    assert.ok(!calls.some(args => args.includes('web') || args.includes('s3-tests')));
+    assert.ok(calls.some(args => args.includes('down') && args.includes('--volumes')));
+  });
+
+  test(`PHASE=${phase} runs accumulated link-processing checks`, () => {
+    const { result, calls } = run('test-link-processing', phase);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.ok(calls.some(args => args.includes('api-tests')));
+    assert.ok(calls.some(args => args.includes('worker-tests')));
+    assert.ok(calls.some(args => args.includes('test:e2e')));
+    assert.equal(calls.some(args => args.includes('s3-tests')), phase !== '1');
+    assert.equal(calls.filter(args => args.includes('test/container/s3-isolation.test.mjs')).length, phase === '1' ? 0 : 2);
+  });
+}
+
+for (const phase of ['0', '-1', '03', '1.5', 'abc']) {
+  test(`invalid PHASE=${phase} fails before starting the stack`, () => {
+    const { result, calls } = run('test-link-processing', phase);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /PHASE must be a positive integer/);
+    assert.deepEqual(calls, []);
+  });
+}

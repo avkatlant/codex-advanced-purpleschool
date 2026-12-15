@@ -28,7 +28,7 @@ ifneq ($(RALPH_AGENT),1)
 endif
 
 test-ralph:
-	node --test tools/ralph/*.test.ts
+	node --test tools/ralph/*.test.ts scripts/*.test.ts
 
 ralph:
 	@test -n "$(PHASE)" || (echo 'Usage: make ralph PHASE=2'; exit 1)

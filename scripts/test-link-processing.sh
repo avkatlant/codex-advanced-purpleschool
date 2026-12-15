@@ -9,8 +9,7 @@ case "$mode" in
 esac
 phase=${PHASE:-1}
 case "$phase" in
-  1|2) ;;
-  *) echo "Only phases 1 and 2 are supported" >&2; exit 1 ;;
+  ''|0*|*[!0-9]*) echo "PHASE must be a positive integer" >&2; exit 1 ;;
 esac
 if [ "$mode" = record ] && [ -z "${SPEC:-}" ]; then
   echo "Specify SPEC=<file.spec.ts>" >&2
@@ -93,7 +92,7 @@ else
   # A held source in the deletion test occupies the stack's only worker.
   pnpm --dir web test:e2e --grep @errors --workers=1
   pnpm --dir web test:e2e --grep @processing --grep-invert @errors
-  if [ "$phase" = 2 ]; then
+  if [ "$phase" != 1 ]; then
     compose --profile s3 up --wait minio
     compose --profile s3 run --build --rm s3-tests
     minio_id=$(compose --profile s3 ps -q minio)
