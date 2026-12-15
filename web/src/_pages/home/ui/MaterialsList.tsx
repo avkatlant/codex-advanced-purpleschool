@@ -126,23 +126,26 @@ function MaterialCard({
       </h2>
       <p role="status">
         {material.status === "ready"
-          ? "Готово к чтению"
+          ? material.quality === "partial"
+            ? "Статья сохранена не полностью"
+            : "Готово к чтению"
           : material.status === "error"
             ? Object.hasOwn(processingErrors, material.error_code ?? "")
               ? processingErrors[material.error_code!]
               : "Не удалось обработать статью из-за технического сбоя."
             : "Обрабатываем…"}
       </p>
-      {material.status === "error" && url && (
-        <a
-          className={styles.original}
-          href={material.original_url}
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Открыть оригинал
-        </a>
-      )}
+      {(material.status === "error" || material.quality === "partial") &&
+        url && (
+          <a
+            className={styles.original}
+            href={material.original_url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Открыть оригинал
+          </a>
+        )}
       <div className={styles.actions}>
         {material.status === "error" && (
           <button aria-disabled={retrying} onClick={() => void retry()}>

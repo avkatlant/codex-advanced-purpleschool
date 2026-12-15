@@ -16,7 +16,7 @@ import (
 )
 
 const maxResult = 1048576
-const extractorVersion = "html-v1/readability-0.6.0/jsdom-31.0.1/dompurify-3.5.1"
+const extractorVersion = "html-v2/readability-0.6.0/jsdom-31.0.1/dompurify-3.5.1"
 
 type Result struct {
 	ProtocolVersion  int      `json:"protocol_version"`
@@ -92,8 +92,34 @@ func (w *Worker) extract(ctx context.Context, job Job) (Result, string) {
 	target, err := url.Parse(result.FinalURL)
 	hash := sha256.Sum256([]byte(result.HTML))
 	contentType, parameters, _ := mime.ParseMediaType(result.ContentType)
-	if result.ProtocolVersion != 1 || result.MaterialID != job.MaterialID || result.AttemptNo != job.AttemptNo || result.ExtractorVersion != extractorVersion || result.Quality != "complete" || result.Diagnostics == nil || len(result.Diagnostics) != 0 || strings.TrimSpace(result.HTML) == "" || len(result.HTML) > maxResult || strings.TrimSpace(result.Title) == "" || len(result.Title) > 2048 || len(result.FinalURL) > 8192 || err != nil || target.Host == "" || target.User != nil || target.Fragment != "" || (target.Scheme != "http" && target.Scheme != "https") || contentType != "text/html" || parameters["charset"] != "utf-8" || result.HTMLSHA256 != hex.EncodeToString(hash[:]) {
+	if result.ProtocolVersion != 1 || result.MaterialID != job.MaterialID || result.AttemptNo != job.AttemptNo || result.ExtractorVersion != extractorVersion || !validQuality(result.Quality, result.Diagnostics) || strings.TrimSpace(result.HTML) == "" || len(result.HTML) > maxResult || strings.TrimSpace(result.Title) == "" || len(result.Title) > 2048 || len(result.FinalURL) > 8192 || err != nil || target.Host == "" || target.User != nil || target.Fragment != "" || (target.Scheme != "http" && target.Scheme != "https") || contentType != "text/html" || parameters["charset"] != "utf-8" || result.HTMLSHA256 != hex.EncodeToString(hash[:]) {
 		return Result{}, "processing_failed"
 	}
 	return result, ""
+}
+
+// Diagnostics are a closed internal vocabulary, never arbitrary source strings.
+func validQuality(quality string, diagnostics []string) bool {
+	if diagnostics == nil {
+		return false
+	}
+	if quality == "complete" {
+		return len(diagnostics) == 0
+	}
+	if quality != "partial" || len(diagnostics) == 0 || len(diagnostics) > 3 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, code := range diagnostics {
+		if seen[code] {
+			return false
+		}
+		switch code {
+		case "teaser", "access_restricted", "structure_loss":
+		default:
+			return false
+		}
+		seen[code] = true
+	}
+	return true
 }

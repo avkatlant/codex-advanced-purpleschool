@@ -17,7 +17,10 @@ test("actual isolated extract service returns clean Russian article with no reso
 });
 test("real service rejects empty, expired, structure-loss and over-budget extraction",async()=>{
   assert.deepEqual(await extract(input('/empty')),{status:422,body:{code:'article_not_found'}});
-  assert.deepEqual(await extract(input('/table-25')),{status:422,body:{code:'unsupported_structure'}});
+  const table = await extract(input("/table-25"));
+  assert.equal(table.status,200);
+  assert.equal(table.body.quality,"complete");
+  assert.match(table.body.html,/<thead>/);
   assert.deepEqual(await extract({...input('/short'),deadline:new Date(0).toISOString()}),{status:408,body:{code:'deadline_exceeded'}});
   assert.deepEqual(await extract({...input('/many-nodes'),limits:{...input('').limits,dom_nodes:100}}),{status:413,body:{code:'dom_too_large'}});
   assert.deepEqual(await extract({...input('/many-nodes'),deadline:new Date(Date.now()+100).toISOString()}),{status:408,body:{code:'deadline_exceeded'}});

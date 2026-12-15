@@ -45,7 +45,7 @@ export async function source() {
       if (url.pathname.startsWith("/processing/drop/")) { req.socket.destroy(); return; }
       if (url.pathname.startsWith("/processing/slow/")) { res.write("<p>Waiting"); return; }
       if (url.pathname.startsWith("/processing/hold/")) { res.flushHeaders(); waiting.set(url.pathname,res); res.once("close",()=>waiting.delete(url.pathname)); return; }
-      res.end(articles["/article"]); return;
+      res.end(articles["/"+kind] ?? articles["/article"]); return;
     }
     if (Object.hasOwn(articles, url.pathname)) { res.end(articles[url.pathname]); return; }
     switch (url.pathname) {

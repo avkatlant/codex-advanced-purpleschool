@@ -17,6 +17,7 @@ import (
 )
 
 type card struct {
+	Quality     string    `json:"quality,omitempty"`
 	ID          string    `json:"id"`
 	OriginalURL string    `json:"original_url"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -29,12 +30,12 @@ type card struct {
 
 const selectCard = `SELECT m.id::text, m.original_url, m.created_at, m.current_attempt_no,
     CASE a.status WHEN 'succeeded' THEN 'ready' WHEN 'failed' THEN 'error' ELSE 'processing' END,
-    a.deadline_at, COALESCE(a.error_code,''), COALESCE(c.title,'') FROM materials m JOIN material_attempts a
+    a.deadline_at, COALESCE(a.error_code,''), COALESCE(c.title,''), COALESCE(c.quality,'') FROM materials m JOIN material_attempts a
     ON a.material_id=m.id AND a.attempt_no=m.current_attempt_no
     LEFT JOIN material_copies c ON c.id=m.published_copy_id AND c.material_id=m.id AND c.user_id=m.user_id`
 
 func scanCard(row pgx.Row, result *card) error {
-	return row.Scan(&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo, &result.Status, &result.DeadlineAt, &result.ErrorCode, &result.Title)
+	return row.Scan(&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo, &result.Status, &result.DeadlineAt, &result.ErrorCode, &result.Title, &result.Quality)
 }
 
 func List(db *pgxpool.Pool) http.HandlerFunc {

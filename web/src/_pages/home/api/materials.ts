@@ -6,6 +6,7 @@ export type Material = {
   status: string;
   deadline_at: string;
   title?: string;
+  quality?: "complete" | "partial";
   error_code?: string;
 };
 
