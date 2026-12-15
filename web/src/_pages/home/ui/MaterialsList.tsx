@@ -34,6 +34,17 @@ const processingErrors: Record<string, string> = {
   result_too_large: "Извлечённая статья слишком большая для сохранения.",
 };
 
+function latestMaterial(current: Material, updated: Material) {
+  if (updated.attempt_no < current.attempt_no) return current;
+  // A finished attempt cannot return to processing in a delayed response.
+  if (
+    updated.attempt_no === current.attempt_no &&
+    current.status !== "processing"
+  )
+    return current;
+  return updated;
+}
+
 function MaterialCard({
   material,
   onRetry,
@@ -71,7 +82,7 @@ function MaterialCard({
   const [retryError, setRetryError] = useState("");
   const pending = useRef(false);
   async function retry() {
-    if (pending.current) return;
+    if (pending.current || material.status === "processing") return;
     pending.current = true;
     setRetrying(true);
     setRetryError("");
@@ -110,6 +121,14 @@ function MaterialCard({
     (url
       ? url.host + (url.pathname === "/" ? "" : url.pathname)
       : "Сохранённая ссылка");
+  const readable =
+    Boolean(material.published_copy_id) || material.status === "ready";
+  const processingError = Object.hasOwn(
+    processingErrors,
+    material.error_code ?? "",
+  )
+    ? processingErrors[material.error_code!]
+    : "Не удалось обработать статью из-за технического сбоя.";
   return (
     <article
       id={`material-${material.id}`}
@@ -118,22 +137,28 @@ function MaterialCard({
       aria-busy={retrying}
     >
       <h2>
-        {material.status === "ready" ? (
+        {readable ? (
           <Link href={`/materials/${material.id}`}>{title}</Link>
         ) : (
           title
         )}
       </h2>
-      <p role="status">
-        {material.status === "ready"
-          ? material.quality === "partial"
+      {readable && (
+        <p role="status">
+          {material.quality === "partial"
             ? "Статья сохранена не полностью"
-            : "Готово к чтению"
-          : material.status === "error"
-            ? Object.hasOwn(processingErrors, material.error_code ?? "")
-              ? processingErrors[material.error_code!]
-              : "Не удалось обработать статью из-за технического сбоя."
-            : "Обрабатываем…"}
+            : "Готово к чтению"}
+          {material.published_attempt_no &&
+            ` · Версия №${material.published_attempt_no}`}
+        </p>
+      )}
+      <p role="status">
+        Попытка №{material.attempt_no}:{" "}
+        {material.status === "error"
+          ? `${readable ? "Не удалось повторить сохранение. " : ""}${processingError}`
+          : material.status === "processing"
+            ? "Обрабатываем…"
+            : "Завершена"}
       </p>
       {(material.status === "error" || material.quality === "partial") &&
         url && (
@@ -147,7 +172,8 @@ function MaterialCard({
           </a>
         )}
       <div className={styles.actions}>
-        {material.status === "error" && (
+        {(material.status === "error" ||
+          (material.status === "ready" && material.quality === "partial")) && (
           <button aria-disabled={retrying} onClick={() => void retry()}>
             {retrying ? "Запускаем…" : "Повторить"}
           </button>
@@ -226,10 +252,12 @@ export function MaterialsList() {
     requestAnimationFrame(() => input.current?.focus());
   }
   function applyRetry(id: string, updated: Material | null) {
+    if (deleted.current.has(id)) return;
+    if (!updated) deleted.current.add(id);
     function replace(item: Material | null) {
       if (!item || item.id !== id) return item;
       if (!updated) return null;
-      return updated.attempt_no >= item.attempt_no ? updated : item;
+      return latestMaterial(item, updated);
     }
     setItems((current) =>
       current.flatMap((item) => {
@@ -261,23 +289,20 @@ export function MaterialsList() {
       try {
         const result = await loadStatuses(ids, controller.signal);
         if (disposed || controller.signal.aborted) return;
+        result.missing_ids.forEach((id) => deleted.current.add(id));
         const updates = new Map(result.items.map((item) => [item.id, item]));
         setItems((current) =>
           current
-            .filter((item) => !result.missing_ids.includes(item.id))
+            .filter((item) => !deleted.current.has(item.id))
             .map((item) => {
               const updated = updates.get(item.id);
-              return updated && updated.attempt_no >= item.attempt_no
-                ? updated
-                : item;
+              return updated ? latestMaterial(item, updated) : item;
             }),
         );
         setDuplicate((current) => {
-          if (!current || result.missing_ids.includes(current.id)) return null;
+          if (!current || deleted.current.has(current.id)) return null;
           const updated = updates.get(current.id);
-          return updated && updated.attempt_no >= current.attempt_no
-            ? updated
-            : current;
+          return updated ? latestMaterial(current, updated) : current;
         });
         setPollError(false);
       } catch {
@@ -310,7 +335,14 @@ export function MaterialsList() {
     return loadMaterials(signal).then(
       (loaded) => {
         if (!signal?.aborted) {
-          setItems(loaded.filter((item) => !deleted.current.has(item.id)));
+          setItems((current) =>
+            loaded
+              .filter((item) => !deleted.current.has(item.id))
+              .map((item) => {
+                const previous = current.find((entry) => entry.id === item.id);
+                return previous ? latestMaterial(previous, item) : item;
+              }),
+          );
           setLoading(false);
         }
       },
@@ -368,7 +400,11 @@ export function MaterialsList() {
       }
       if (deleted.current.has(result.material.id)) return;
       if (result.code === "already_saved") {
-        setDuplicate(result.material);
+        setDuplicate((current) =>
+          current?.id === result.material.id
+            ? latestMaterial(current, result.material)
+            : result.material,
+        );
         await refresh();
       } else {
         setItems((current) =>

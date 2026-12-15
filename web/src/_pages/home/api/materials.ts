@@ -7,6 +7,8 @@ export type Material = {
   deadline_at: string;
   title?: string;
   quality?: "complete" | "partial";
+  published_copy_id?: string;
+  published_attempt_no?: number;
   error_code?: string;
 };
 
