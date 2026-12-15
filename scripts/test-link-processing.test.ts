@@ -43,7 +43,7 @@ test('short deadlines only apply to the disposable deadline suite', () => {
   const { result, calls } = run('test-deadlines', '3');
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.ok(calls.some(args => args.join(' ').includes("interval '5 seconds'")));
-  assert.equal(calls.filter(args => args.includes('SHORT_DEADLINES=1')).length, 2);
+  assert.equal(calls.filter(args => args.includes('TEST_DEADLINE=5s')).length, 2);
   assert.ok(calls.some(args => args.includes('down') && args.includes('--volumes')));
 });
 
@@ -60,8 +60,9 @@ for (const phase of ['1', '2', '3', '4', '99']) {
     const { result, calls } = run('test-link-processing', phase);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.ok(calls.some(args => args.includes('api-tests')));
-    assert.equal(calls.filter(args => args.includes('SHORT_DEADLINES=0')).length, 2);
-    assert.ok(!calls.some(args => args.join(' ').includes('ALTER TABLE')));
+    assert.equal(calls.filter(args => args.includes('TEST_DEADLINE=60s')).length, 2);
+    assert.deepEqual(calls.flatMap(args => args.join(' ').match(/interval '\d+ seconds'/g) ?? []),
+      ["interval '60 seconds'", "interval '180 seconds'"]);
     assert.ok(calls.some(args => args.includes('worker-tests')));
     assert.ok(calls.some(args => args.includes('test:e2e')));
     assert.equal(calls.some(args => args.includes('s3-tests')), phase !== '1');

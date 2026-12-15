@@ -24,11 +24,13 @@ func sourceCount(t *testing.T, path string) int {
 	return stats[path]
 }
 
-func deadlineBudget() time.Duration {
-	if os.Getenv("SHORT_DEADLINES") == "1" {
-		return 5 * time.Second
+func deadlineBudget(t *testing.T) time.Duration {
+	t.Helper()
+	budget, err := time.ParseDuration(os.Getenv("TEST_DEADLINE"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	return 180 * time.Second
+	return budget
 }
 
 func TestQueueDeadline(t *testing.T) {
@@ -39,7 +41,7 @@ func TestQueueDeadline(t *testing.T) {
 	_, owner := materialSession(t, api)
 	path := "/processing/ok/queued-" + loginTestEmail()
 	card := saveContent(t, api, owner, "http://source.test"+path)
-	if card.DeadlineAt.Sub(card.CreatedAt) != deadlineBudget() {
+	if card.DeadlineAt.Sub(card.CreatedAt) != deadlineBudget(t) {
 		t.Fatal("deadline must include queue time")
 	}
 	db := contentDB(t)
@@ -114,7 +116,7 @@ func TestProcessingErrors(t *testing.T) {
 	}
 	path := "/processing/slow/deadline-" + loginTestEmail()
 	card := saveContent(t, api, owner, "http://source.test"+path)
-	if card.DeadlineAt.Sub(card.CreatedAt) != deadlineBudget() {
+	if card.DeadlineAt.Sub(card.CreatedAt) != deadlineBudget(t) {
 		t.Fatal("unexpected stalled source deadline")
 	}
 	for time.Now().Before(card.DeadlineAt.Add(time.Second)) {

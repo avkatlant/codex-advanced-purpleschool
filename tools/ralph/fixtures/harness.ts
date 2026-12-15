@@ -19,11 +19,11 @@ export function harness(mode = 'done', count = 1, review = false, preflight = fa
   git('init', '--bare', '--initial-branch=main', remote);
   git('config', 'commit.gpgsign', 'false');
   cpSync(join(source, 'tools/ralph'), join(repo, 'tools/ralph'), { recursive: true });
-  if (!review) {
-    const path = join(repo, 'tools/ralph/ralph.config.json');
-    const config = JSON.parse(readFileSync(path, 'utf8'));
-    writeFileSync(path, JSON.stringify({ ...config, review: { enabled: false, blockingPriorities: [0, 1] } }));
-  }
+  const configPath = join(repo, 'tools/ralph/ralph.config.json');
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  config.maxFixAttempts = 5;
+  config.review = { enabled: review, blockingPriorities: [0, 1] };
+  writeFileSync(configPath, JSON.stringify(config));
   mkdirSync(join(repo, 'docs/ralph'), { recursive: true });
   writeFileSync(join(repo, 'docs/ralph/progress.md'), '# Progress\n');
   writeFileSync(join(repo, '.gitignore'), '.ralph/\n');
