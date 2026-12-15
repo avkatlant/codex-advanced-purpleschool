@@ -37,7 +37,7 @@ test('maxFixAttempts counts returns, excluding the initial launch', () => {
   assert.equal(h.state().checks, 4);
   assert.deepEqual(h.state().closed, []);
   assert.ok(h.state().calls.some((call: { tool: string; args: string[] }) =>
-    call.tool === 'gh' && call.args[1] === 'comment' && call.args.at(-1)!.includes('исчерпаны 1')));
+    call.tool === 'gh' && call.args[1] === 'comment' && call.args.at(-1)!.includes('исчерпан лимит возвратов на исправление (1)')));
 });
 
 test('invalid maxFixAttempts is rejected before GitHub or Codex', () => {

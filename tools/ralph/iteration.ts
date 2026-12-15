@@ -74,7 +74,7 @@ export async function runIteration(context: Context, task: Task, phase: string, 
       if (!reviewNotes && !feedback) feedback = tailCheckLog(checkLog);
       lastDetails = reviewNotes || feedback;
       if (fixes === config.maxFixAttempts) {
-        return failed(`исчерпаны ${config.maxFixAttempts} возврата на исправление`, reviewNotes || feedback);
+        return failed(`исчерпан лимит возвратов на исправление (${config.maxFixAttempts})`, reviewNotes || feedback);
       }
       const hash = await diffHash(context);
       if (noProgress(previousHash, hash)) return failed('нет прогресса', reviewNotes || feedback);

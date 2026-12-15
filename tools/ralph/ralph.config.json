@@ -3,7 +3,7 @@
   "phaseBranch": "ralph/phase-{{phase}}",
   "maxIterations": 10,
   "maxConsecutiveFailures": 2,
-  "maxFixAttempts": 3,
+  "maxFixAttempts": 5,
   "review": { "enabled": true, "blockingPriorities": [0, 1] },
   "beforeReview": [["make", "check", "RALPH_AGENT=1"], ["make", "test-deadlines"]],
   "checks": [["make", "check"], ["make", "test"]]
