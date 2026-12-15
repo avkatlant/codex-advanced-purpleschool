@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := dev
 
-.PHONY: dev stop logs db db-stop check build test test-link-processing record-link-processing ralph test-ralph
+.PHONY: dev stop logs db db-stop check build test test-link-processing record-link-processing ralph ralph-logs test-ralph
 
 dev:
 	docker compose up --build --wait
@@ -33,6 +33,13 @@ test-ralph:
 ralph:
 	@test -n "$(PHASE)" || (echo 'Usage: make ralph PHASE=2'; exit 1)
 	node tools/ralph/ralph.ts --phase "$(PHASE)"
+
+ralph-logs:
+	@case "$$PHASE" in ''|0*|*[!0-9]*) echo 'Usage: make ralph-logs PHASE=3' >&2; exit 1;; esac; \
+	branch=\"ralph/phase-$$PHASE\"; \
+	log=$$(grep -lF '"check-ref-format" "--branch" '"$$branch" .ralph/runs/*/run.log 2>/dev/null | sort | tail -n 1); \
+	test -n "$$log" || { echo "Лог Ralph для фазы $$PHASE не найден" >&2; exit 1; }; \
+	exec tail -n 100 -f "$$log"
 
 build:
 	docker compose build
