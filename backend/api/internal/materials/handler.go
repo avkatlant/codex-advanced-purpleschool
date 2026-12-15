@@ -17,25 +17,33 @@ import (
 )
 
 type card struct {
-	Quality     string    `json:"quality,omitempty"`
-	ID          string    `json:"id"`
-	OriginalURL string    `json:"original_url"`
-	CreatedAt   time.Time `json:"created_at"`
-	AttemptNo   int       `json:"attempt_no"`
-	Status      string    `json:"status"`
-	DeadlineAt  time.Time `json:"deadline_at"`
-	ErrorCode   string    `json:"error_code,omitempty"`
-	Title       string    `json:"title,omitempty"`
+	PublishedCopyID    string    `json:"published_copy_id,omitempty"`
+	PublishedAttemptNo int       `json:"published_attempt_no,omitempty"`
+	Quality            string    `json:"quality,omitempty"`
+	ID                 string    `json:"id"`
+	OriginalURL        string    `json:"original_url"`
+	CreatedAt          time.Time `json:"created_at"`
+	AttemptNo          int       `json:"attempt_no"`
+	Status             string    `json:"status"`
+	DeadlineAt         time.Time `json:"deadline_at"`
+	ErrorCode          string    `json:"error_code,omitempty"`
+	Title              string    `json:"title,omitempty"`
 }
 
-const selectCard = `SELECT m.id::text, m.original_url, m.created_at, m.current_attempt_no,
+const cardColumns = `SELECT m.id::text, m.original_url, m.created_at, m.current_attempt_no,
     CASE a.status WHEN 'succeeded' THEN 'ready' WHEN 'failed' THEN 'error' ELSE 'processing' END,
-    a.deadline_at, COALESCE(a.error_code,''), COALESCE(c.title,''), COALESCE(c.quality,'') FROM materials m JOIN material_attempts a
+    a.deadline_at, COALESCE(a.error_code,''), COALESCE(c.title,''), COALESCE(c.quality,''),
+    COALESCE(c.id::text,''), COALESCE(c.attempt_no,0)`
+
+const cardFrom = ` FROM materials m JOIN material_attempts a
     ON a.material_id=m.id AND a.attempt_no=m.current_attempt_no
     LEFT JOIN material_copies c ON c.id=m.published_copy_id AND c.material_id=m.id AND c.user_id=m.user_id`
 
-func scanCard(row pgx.Row, result *card) error {
-	return row.Scan(&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo, &result.Status, &result.DeadlineAt, &result.ErrorCode, &result.Title, &result.Quality)
+const selectCard = cardColumns + cardFrom
+
+func scanCard(row pgx.Row, result *card, extra ...any) error {
+	fields := []any{&result.ID, &result.OriginalURL, &result.CreatedAt, &result.AttemptNo, &result.Status, &result.DeadlineAt, &result.ErrorCode, &result.Title, &result.Quality, &result.PublishedCopyID, &result.PublishedAttemptNo}
+	return row.Scan(append(fields, extra...)...)
 }
 
 func List(db *pgxpool.Pool) http.HandlerFunc {

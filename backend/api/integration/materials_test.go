@@ -17,12 +17,16 @@ import (
 )
 
 type materialCard struct {
-	ID          string    `json:"id"`
-	OriginalURL string    `json:"original_url"`
-	CreatedAt   time.Time `json:"created_at"`
-	AttemptNo   int       `json:"attempt_no"`
-	Status      string    `json:"status"`
-	DeadlineAt  time.Time `json:"deadline_at"`
+	PublishedCopyID    string    `json:"published_copy_id"`
+	PublishedAttemptNo int       `json:"published_attempt_no"`
+	Quality            string    `json:"quality"`
+	ErrorCode          string    `json:"error_code"`
+	ID                 string    `json:"id"`
+	OriginalURL        string    `json:"original_url"`
+	CreatedAt          time.Time `json:"created_at"`
+	AttemptNo          int       `json:"attempt_no"`
+	Status             string    `json:"status"`
+	DeadlineAt         time.Time `json:"deadline_at"`
 }
 
 func materialSession(t *testing.T, api loginTestAPI) (loginAccount, *http.Cookie) {
