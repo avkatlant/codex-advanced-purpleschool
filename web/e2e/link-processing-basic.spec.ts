@@ -200,6 +200,14 @@ test("reader exposes loading, not_ready, read failure, missing and expired sessi
 }) => {
   await account(page);
   const id = randomUUID();
+  const material = {
+    ...card(id, 1, "ready", "Статья для чтения"),
+    published_copy_id: randomUUID(),
+    published_attempt_no: 1,
+  };
+  await page.route(`**/api/materials/${id}`, (route) =>
+    route.fulfill({ json: { material } }),
+  );
   let status = 409;
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
@@ -218,6 +226,9 @@ test("reader exposes loading, not_ready, read failure, missing and expired sessi
       });
     return route.fulfill({
       json: {
+        id: material.published_copy_id,
+        attempt_no: material.published_attempt_no,
+        material,
         title: "Статья для чтения",
         html: "<p>Сохранённый текст.</p>",
         final_url: "https://example.com/article",
@@ -273,6 +284,19 @@ test("Next.js personal routes require a session, enforce origin and keep owner i
   });
   expect(saved.status()).toBe(201);
   const { material } = await saved.json();
+  const detailPath = `/api/materials/${material.id}`;
+  const detail = await page.request.get(detailPath);
+  expect(detail.status()).toBe(200);
+  expect(detail.headers()["cache-control"]).toBe("no-store");
+  expect(detail.headers()["x-content-type-options"]).toBe("nosniff");
+  const metadata = await detail.json();
+  expect(metadata.material).toMatchObject({
+    id: material.id,
+    attempt_no: 1,
+    original_url: material.original_url,
+  });
+  expect(metadata.copy).toBeNull();
+  expect(metadata).not.toHaveProperty("html");
   const path = `/api/materials/${material.id}/content`;
   expect((await page.request.get(path)).status()).toBe(409);
   for (const bad of ["", "null", "https://attacker.example"]) {
@@ -287,6 +311,9 @@ test("Next.js personal routes require a session, enforce origin and keep owner i
   }
   const other = await browser.newContext({ baseURL: origin });
   try {
+    const guestDetail = await other.request.get(detailPath);
+    expect(guestDetail.status()).toBe(401);
+    expect(guestDetail.headers()["cache-control"]).toBe("no-store");
     expect((await other.request.get(path)).status()).toBe(401);
     expect(
       (
@@ -302,6 +329,9 @@ test("Next.js personal routes require a session, enforce origin and keep owner i
       otherPage.getByRole("heading", { name: "Войдите для чтения" }),
     ).toBeVisible();
     await account(otherPage);
+    const foreignDetail = await other.request.get(detailPath);
+    expect(foreignDetail.status()).toBe(404);
+    expect(foreignDetail.headers()["cache-control"]).toBe("no-store");
     const denied = await other.request.get(path);
     expect(denied.status()).toBe(404);
     expect(denied.headers()["cache-control"]).toBe("no-store");
@@ -316,6 +346,16 @@ test("Next.js personal routes require a session, enforce origin and keep owner i
   } finally {
     await other.close();
   }
+  expect(
+    (
+      await page.request.delete(detailPath, {
+        headers: { Origin: origin },
+      })
+    ).status(),
+  ).toBe(204);
+  const deletedDetail = await page.request.get(detailPath);
+  expect(deletedDetail.status()).toBe(404);
+  expect(deletedDetail.headers()["cache-control"]).toBe("no-store");
 });
 
 test("@processing saves slow and second articles, survives navigation and reads the real sanitized copy after source shutdown", async ({
