@@ -29,3 +29,9 @@ test('returns no task when none is ready and propagates dependency errors', asyn
   assert.equal(await selectNextTask(tasks, async () => false), undefined);
   await assert.rejects(selectNextTask(tasks, async () => { throw new Error('gh failed'); }), /gh failed/);
 });
+
+test('ralph-failed is skipped just like blocked', async () => {
+  const tasks = [1, 2, 3].map(number => ({ number, title: '', body: '',
+    labels: number < 3 ? [{ name: number === 1 ? 'ralph-failed' : 'blocked' }] : [] }));
+  assert.equal((await selectNextTask(tasks, async () => false))?.number, 3);
+});

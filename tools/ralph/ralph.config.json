@@ -2,6 +2,7 @@
   "phaseLabel": "phase-{{phase}}",
   "phaseBranch": "ralph/phase-{{phase}}",
   "maxIterations": 10,
+  "maxConsecutiveFailures": 2,
   "maxFixAttempts": 3,
   "review": { "enabled": true, "blockingPriorities": [0, 1] },
   "checks": [["make", "check"], ["make", "test"]]

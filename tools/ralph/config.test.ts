@@ -22,3 +22,21 @@ test('review configuration defaults off and validates booleans and priorities', 
     assert.throws(() => loadConfig(path), /Invalid Ralph review config/);
   }
 });
+
+test('AFK limits default or require positive safe integers', () => {
+  const path = join(mkdtempSync('tmp/ralph-tests/config-'), 'config.json');
+  const base = JSON.parse(readFileSync('tools/ralph/ralph.config.json', 'utf8'));
+  delete base.maxConsecutiveFailures;
+  writeFileSync(path, JSON.stringify(base));
+  assert.equal(loadConfig(path).maxConsecutiveFailures, 2);
+  assert.equal(loadConfig(path).maxMinutes, undefined);
+  assert.equal(loadConfig(path).maxTokens, undefined);
+  for (const key of ['maxConsecutiveFailures', 'maxMinutes', 'maxTokens']) {
+    for (const value of [0, -1, 1.5, '2', null, Number.MAX_SAFE_INTEGER + 1]) {
+      writeFileSync(path, JSON.stringify({ ...base, [key]: value }));
+      assert.throws(() => loadConfig(path), /Invalid Ralph config/);
+    }
+    writeFileSync(path, JSON.stringify({ ...base, [key]: 2 }));
+    assert.equal(loadConfig(path)[key as 'maxTokens'], 2);
+  }
+});

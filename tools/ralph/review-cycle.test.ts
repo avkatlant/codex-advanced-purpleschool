@@ -28,7 +28,8 @@ test('green checks lead to fresh review; blocking feedback resumes executor and 
   assert.match(state.reviewPrompts[0], /Full body/);
   assert.match(state.reviewPrompts[1], /Handle network failures/);
   const close = state.calls.find((call: { args: string[] }) => call.args[0] === 'issue' && call.args[1] === 'close');
-  assert.match(close.args.at(-1), /P2: Minor issue/);
+  assert.match(close.args.at(-1), /замечания ревью — выше/);
+  assert.match(state.comments[1], /P2:.*Minor issue/);
   assert.doesNotMatch(close.args.at(-1), /P1: Save bug/);
   const runs = join(h.repo, '.ralph/runs');
   const run = join(runs, readdirSync(runs)[0]);
@@ -47,11 +48,11 @@ test('checks and review share the fix budget and cannot commit after exhaustion'
   const h = harness('done', 1, true);
   writeFileSync(h.env.RALPH_TEST_STATE, JSON.stringify({ ...h.state(), failChecks: 2, reviews: [changes, changes, changes] }));
   const result = h.run();
-  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(h.state().prompts.length, 4);
   assert.equal(h.state().reviewPrompts.length, 3);
   assert.equal(h.state().checks, 8);
-  assert.equal(h.git('branch', '--show-current'), 'issue-1');
+  assert.equal(h.git('branch', '--show-current'), 'ralph/phase-2');
   assert.equal(h.git('rev-parse', 'HEAD'), h.git('rev-parse', 'origin/ralph/phase-2'));
   assert.deepEqual(h.state().closed, []);
   assert.equal(h.state().pr, undefined);

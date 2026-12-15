@@ -1,7 +1,13 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { log, mustRun, runCommand, type Context } from './exec.ts';
+import { parseUsage, emptyUsage } from './summary.ts';
+import { renderReviewComment } from './review-comment.ts';
 import type { Task } from './tasks.ts';
+
+export { renderReviewComment } from './review-comment.ts';
+export class ReviewFailed extends Error {}
+export class ReviewerMutation extends Error {}
 
 export type Finding = { priority: number; title: string; body: string; file: string; line: number };
 export type ReviewReport = {
@@ -57,6 +63,7 @@ export async function runReview(context: Context, task: Task, directory: string,
   const tree = await mustRun(context, ['git', 'write-tree']);
   const head = await mustRun(context, ['git', 'rev-parse', 'HEAD']);
   const status = await mustRun(context, ['git', 'status', '--porcelain']);
+  const usage = emptyUsage();
   for (let attempt = 0; attempt < 2; attempt++, round++) {
     const prefix = join(directory, `review-${round}`);
     writeFileSync(`${prefix}.diff`, '');
@@ -73,20 +80,30 @@ export async function runReview(context: Context, task: Task, directory: string,
         input: prompt, stdoutPath: `${prefix}.jsonl`, stderrPath: `${prefix}.log`, capture: false,
         env: { RALPH_AGENT: '1' },
       });
-      await mustRun(context, ['git', 'diff', '--exit-code']);
-      if (tree !== await mustRun(context, ['git', 'write-tree']) || head !== await mustRun(context, ['git', 'rev-parse', 'HEAD'])
+      const unstaged = await runCommand(context, ['git', 'diff', '--exit-code']);
+      if (unstaged.code !== 0 || tree !== await mustRun(context, ['git', 'write-tree']) || head !== await mustRun(context, ['git', 'rev-parse', 'HEAD'])
         || status !== await mustRun(context, ['git', 'status', '--porcelain'])) {
-        throw new Error('Reviewer changed repository state');
+        throw new ReviewerMutation('Reviewer changed repository state');
       }
       if (result.code !== 0) throw new Error(`Reviewer exit=${result.code}; see ${prefix}.log`);
       const report = parseReview(readFileSync(`${prefix}.json`, 'utf8'));
       const decision = verdict(report, blockingPriorities);
       const counts = [0, 1, 2, 3].map(priority => `P${priority}=${report.findings.filter(item => item.priority === priority).length}`);
       log(context, `Review ${round}: ${counts.join(' ')} unmet=${JSON.stringify(report.criteria.filter(item => !item.met).map(item => item.criterion))} ${decision.blocking ? 'changes' : 'approve'}`);
-      return { report, round, ...decision };
+      try {
+        const published = await runCommand(context, ['gh', 'issue', 'comment', String(task.number), '--body-file', '-'], {
+          input: renderReviewComment(report, round, { ...decision, previous }),
+        });
+        if (published.code !== 0) log(context, `Review comment failed: ${published.stderr || published.stdout}`);
+      } catch (error) { log(context, `Review comment failed: ${String(error)}`); }
+      return { report, round, usage, ...decision };
     } catch (error) {
       log(context, `Review ${round}: error ${String(error)}`);
-      if (attempt === 1) throw error;
+      if (error instanceof ReviewerMutation) throw error;
+      if (attempt === 1) throw new ReviewFailed(String(error));
+    } finally {
+      const current = parseUsage(readFileSync(`${prefix}.jsonl`, 'utf8'));
+      for (const key of ['input', 'cached', 'output'] as const) usage[key] += current[key];
     }
   }
   throw new Error('Review did not complete');

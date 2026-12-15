@@ -11,13 +11,13 @@ for (const invalid of [false, true]) {
         ...(invalid ? { reviews: repeated ? ['{}', '{}'] : ['not JSON'] } : { reviewFailures: repeated ? 2 : 1 }),
       }));
       const result = h.run();
-      assert.equal(result.status, repeated ? 1 : 0, result.stdout + result.stderr);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.equal(h.state().reviewPrompts.length, 2);
       assert.equal(h.state().prompts.length, 1);
       assert.equal(h.state().checks, 2);
       assert.deepEqual(h.state().closed, repeated ? [] : [1]);
       if (repeated) {
-        assert.equal(h.git('branch', '--show-current'), 'issue-1');
+        assert.equal(h.git('branch', '--show-current'), 'ralph/phase-2');
         assert.equal(h.git('rev-parse', 'HEAD'), h.git('rev-parse', 'origin/ralph/phase-2'));
         assert.equal(h.state().pr, undefined);
       }

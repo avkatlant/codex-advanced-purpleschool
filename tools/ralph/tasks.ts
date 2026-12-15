@@ -15,7 +15,7 @@ export function parseDependencies(body: string): number[] {
 export async function selectNextTask(tasks: Task[], isClosed: (number: number) => Promise<boolean>): Promise<Task | undefined> {
   const states = new Map<number, boolean>();
   for (const task of [...tasks].sort((a, b) => a.number - b.number)) {
-    if (task.labels.some(label => label.name === 'blocked')) continue;
+    if (task.labels.some(label => ['blocked', 'ralph-failed'].includes(label.name))) continue;
     let ready = true;
     for (const number of parseDependencies(task.body)) {
       if (!states.has(number)) states.set(number, await isClosed(number));
@@ -46,7 +46,7 @@ export async function commentTask(context: Context, number: number, summary: str
 
 export async function blockTask(context: Context, task: Task, summary: string): Promise<void> {
   const labels: { name: string }[] = JSON.parse(await mustRun(context, ['gh', 'label', 'list', '--limit', '10000', '--json', 'name']));
-  if (!labels.some(label => label.name === 'blocked')) {
+  if (!labels.some(label => ['blocked', 'ralph-failed'].includes(label.name))) {
     await mustRun(context, ['gh', 'label', 'create', 'blocked']);
   }
   await mustRun(context, ['gh', 'issue', 'edit', String(task.number), '--add-label', 'blocked']);
@@ -55,4 +55,14 @@ export async function blockTask(context: Context, task: Task, summary: string): 
 
 export async function closeTask(context: Context, task: Task, summary: string): Promise<void> {
   await mustRun(context, ['gh', 'issue', 'close', String(task.number), '--comment', summary]);
+}
+
+export async function markFailed(context: Context, task: Task, reason: string, details: string, sha?: string): Promise<void> {
+  const labels = JSON.parse(await mustRun(context, ['gh', 'label', 'list', '--limit', '10000', '--json', 'name']));
+  if (!labels.some((label: { name: string }) => label.name === 'ralph-failed')) {
+    await mustRun(context, ['gh', 'label', 'create', 'ralph-failed']);
+  }
+  await mustRun(context, ['gh', 'issue', 'edit', String(task.number), '--add-label', 'ralph-failed']);
+  await commentTask(context, task.number, `Ralph: ${reason}\n\n${details}\n\n`
+    + (sha ? `Восстановление на ветке issue-${task.number}: git stash apply ${sha}` : 'Изменений для stash нет.'));
 }

@@ -35,7 +35,7 @@ for (const mode of ['done', 'ours', 'unresolved', 'blocked', 'failed', 'red']) {
       assert.equal(h.git('rev-parse', 'MERGE_HEAD'), phase);
       assert.equal(h.git('rev-parse', 'origin/ralph/phase-2'), phase);
       assert.deepEqual(h.state().closed, []);
-      assert.equal(h.state().pr, undefined);
+      assert.match(h.state().pr, /Причина остановки: ошибка раннера/);
       assert.equal(h.state().checks, mode === 'red' ? 2 : 0);
     }
   });

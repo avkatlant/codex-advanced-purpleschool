@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mustRun, runCommand, type Context } from './exec.ts';
 import { parseReport, type Report } from './report.ts';
+import { parseUsage } from './summary.ts';
 import type { Task } from './tasks.ts';
 
 export function renderPrompt(template: string, task: Task): string {
@@ -35,7 +36,7 @@ export function readThreadId(eventsFile: string): string | undefined {
   }
 }
 
-export async function runAgent(context: Context, directory: string, prompt: string, schema: string, attempt: number, threadId?: string): Promise<{ report: Report; threadId?: string }> {
+export async function runAgent(context: Context, directory: string, prompt: string, schema: string, attempt: number, threadId?: string): Promise<{ report: Report; threadId?: string; usage: ReturnType<typeof parseUsage> }> {
   const eventsFile = join(directory, `events-${attempt}.jsonl`);
   const reportFile = join(directory, `report-${attempt}.json`);
   const agentLog = join(directory, `agent-${attempt}.log`);
@@ -49,7 +50,7 @@ export async function runAgent(context: Context, directory: string, prompt: stri
     input: prompt, stdoutPath: eventsFile, stderrPath: agentLog, env: { RALPH_AGENT: '1' }, capture: false,
   });
   if (result.code !== 0) throw new Error(`codex exec${threadId ? ' resume' : ''} failed with exit=${result.code}; see ${agentLog}`);
-  return { report: parseReport(readFileSync(reportFile, 'utf8')), threadId: readThreadId(eventsFile) ?? threadId };
+  return { usage: parseUsage(readFileSync(eventsFile, 'utf8')), report: parseReport(readFileSync(reportFile, 'utf8')), threadId: readThreadId(eventsFile) ?? threadId };
 }
 
 export async function resumeAgent(context: Context, directory: string, threadId: string, prompt: string, schema: string, attempt: number) {

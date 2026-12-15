@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-export function harness(mode = 'done', count = 1, review = false) {
+export function harness(mode = 'done', count = 1, review = false, preflight = false) {
   const source = resolve(dirname(import.meta.filename), '../../..');
   mkdirSync(join(source, 'tmp/ralph-tests'), { recursive: true });
   const directory = mkdtempSync(join(source, 'tmp/ralph-tests/run-'));
@@ -39,7 +39,7 @@ export function harness(mode = 'done', count = 1, review = false) {
   }));
   writeFileSync(env.RALPH_TEST_STATE, JSON.stringify({ mode, tasks, calls: [], prompts: [], closed: [], checks: 0 }));
   const state = () => JSON.parse(readFileSync(env.RALPH_TEST_STATE, 'utf8'));
-  const run = (...args: string[]) => spawnSync(process.execPath, [join(repo, 'tools/ralph/ralph.ts'), '--phase', '2', ...args], {
+  const run = (...args: string[]) => spawnSync(process.execPath, [join(repo, 'tools/ralph/ralph.ts'), '--phase', '2', ...(!preflight ? ['--skip-preflight'] : []), ...args], {
     cwd: repo, env, encoding: 'utf8', timeout: 30000,
   });
   return { directory, repo, env, git, state, run };

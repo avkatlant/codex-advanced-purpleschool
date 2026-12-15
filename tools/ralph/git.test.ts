@@ -99,3 +99,17 @@ test('merge errors without conflicts do not invoke the resolver', async () => {
   await assert.rejects(startIssueBranch({ cwd: h.repo }, 'missing-phase', 1, async () => { calls++; }));
   assert.equal(calls, 0);
 });
+
+test('diff hash covers staged, unstaged, untracked and binary changes without changing index', async () => {
+  const { diffHash } = await import('./git.ts');
+  const h = harness(); const context = { cwd: h.repo };
+  const clean = await diffHash(context);
+  writeFileSync(join(h.repo, 'binary file'), Buffer.from([0, 1, 2]));
+  const untracked = await diffHash(context); assert.notEqual(untracked, clean);
+  assert.equal(await diffHash(context), untracked);
+  h.git('add', 'binary file');
+  const staged = await diffHash(context); assert.notEqual(staged, clean);
+  writeFileSync(join(h.repo, 'binary file'), Buffer.from([0, 1, 3]));
+  assert.notEqual(await diffHash(context), staged);
+  assert.equal(h.git('show', ':binary file'), '\u0000\u0001\u0002');
+});

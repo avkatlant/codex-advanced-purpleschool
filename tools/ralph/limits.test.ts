@@ -9,7 +9,7 @@ for (const status of ['blocked', 'failed']) {
     const h = harness();
     writeFileSync(h.env.RALPH_TEST_STATE, JSON.stringify({ ...h.state(), failChecks: 2, resumeStatus: status }));
     const result = h.run();
-    assert.equal(result.status, status === 'blocked' ? 0 : 1, result.stdout + result.stderr);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(h.state().prompts.length, 2);
     assert.equal(h.state().checks, 2);
     assert.deepEqual(h.state().closed, []);
@@ -18,8 +18,8 @@ for (const status of ['blocked', 'failed']) {
       assert.equal(h.git('branch', '--show-current'), 'ralph/phase-2');
       assert.deepEqual(h.state().labels, [{ name: 'blocked' }]);
     } else {
-      assert.equal(h.git('branch', '--show-current'), 'issue-1');
-      assert.ok(h.git('status', '--porcelain'));
+      assert.equal(h.git('branch', '--show-current'), 'ralph/phase-2');
+      assert.match(h.git('stash', 'list'), /ralph failed #1/);
     }
   });
 }
@@ -32,7 +32,7 @@ test('maxFixAttempts counts returns, excluding the initial launch', () => {
   h.git('add', '.'); h.git('commit', '-m', 'Set fix limit');
   h.git('push', 'origin', 'main');
   const result = h.run();
-  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(h.state().prompts.length, 2);
   assert.equal(h.state().checks, 4);
   assert.deepEqual(h.state().closed, []);
