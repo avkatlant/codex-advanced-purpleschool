@@ -322,7 +322,7 @@ test("@processing saves slow and second articles, survives navigation and reads 
   page,
   browser,
 }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(180_000);
   const admin = process.env.PLAYWRIGHT_SOURCE_ADMIN;
   expect(
     admin,
@@ -398,6 +398,32 @@ test("@processing saves slow and second articles, survives navigation and reads 
     "img-src 'none'",
   );
   expect(response.headers()["content-security-policy"]).toContain("'nonce-");
+  const tables: { id: string; length: number }[] = [];
+  for (const length of [24, 25, 200]) {
+    const saved = await page.request.post("/api/materials", {
+      headers: { Origin: origin },
+      data: {
+        url: `http://source.test/processing/table-${length}/offline-${randomUUID()}`,
+      },
+    });
+    expect(saved.status()).toBe(201);
+    const { material } = await saved.json();
+    await expect
+      .poll(
+        async () =>
+          (
+            await (
+              await page.request.post("/api/materials/statuses", {
+                headers: { Origin: origin },
+                data: { ids: [material.id] },
+              })
+            ).json()
+          ).items[0].status,
+        { timeout: 20_000 },
+      )
+      .toBe("ready");
+    tables.push({ id: material.id, length });
+  }
   expect((await page.request.post(`${admin}/stop`)).status()).toBe(200);
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({
@@ -416,6 +442,43 @@ test("@processing saves slow and second articles, survives navigation and reads 
       fullPage: true,
     });
   }
+  // Actual HTTP and HTTPS listeners are stopped above, not mocked browser requests.
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1440, height: 900 },
+  ]) {
+    await page.setViewportSize(viewport);
+    for (const table of tables) {
+      await page.goto(`/materials/${table.id}`);
+      await expect(
+        page.getByRole("heading", { name: "Данные", exact: true }),
+      ).toBeVisible();
+      const content = page.getByRole("article");
+      await expect(
+        content
+          .locator("tbody tr")
+          .first()
+          .locator("td")
+          .filter({ hasNotText: "Широкая таблица" }),
+      ).toHaveText([
+        `${"x".repeat(table.length)}Вложенный пункт`,
+        "9000",
+        "8000",
+      ]);
+      await expect(content.locator("thead th").first()).toHaveText("Строка");
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      ).toBe(true);
+      await page.screenshot({
+        path: `../tmp/playwright/visual/html-offline-${table.length}-${viewport.width}.png`,
+        fullPage: true,
+      });
+    }
+  }
+  await page.goto(`/materials/${id}`);
   await page.getByRole("link", { name: "К списку статей" }).click();
   await expect(page).toHaveURL(`${origin}/`);
   await page

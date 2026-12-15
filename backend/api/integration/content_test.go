@@ -175,6 +175,104 @@ func TestProcessing(t *testing.T) {
 	if count(path) != 1 {
 		t.Fatal("source must be fetched exactly once")
 	}
+	// Real extractor -> worker -> SQL -> authenticated API, with offline reads below.
+	cachedHTML := map[string]string{}
+	for _, fixture := range []struct{ path, quality string }{
+		{"table-24", "complete"}, {"table-25", "complete"}, {"table-200", "complete"},
+		{"bare-table-24", "complete"}, {"bare-table-25", "complete"},
+		{"short", "complete"}, {"teaser", "partial"}, {"partial", "partial"}, {"loss", "partial"},
+	} {
+		t.Run(fixture.path, func(t *testing.T) {
+			item := saveContent(t, api, owner, "http://source.test/processing/"+fixture.path+"/"+account.ID)
+			wait(item.ID, "succeeded")
+			var content struct {
+				HTML    string `json:"html"`
+				Quality string `json:"quality"`
+				SHA     string `json:"html_sha256"`
+			}
+			response := contentGet(t, api, owner, "/v1/materials/"+item.ID+"/content")
+			response.expectStatus(t, 200)
+			response.decode(t, &content)
+			hash := sha256.Sum256([]byte(content.HTML))
+			if content.Quality != fixture.quality || content.SHA != hex.EncodeToString(hash[:]) || strings.Contains(string(response.body), "diagnostics") {
+				t.Fatal("invalid quality/checksum or leaked diagnostics")
+			}
+			if strings.Contains(fixture.path, "table-") && (!strings.Contains(content.HTML, "<thead>") || !strings.Contains(content.HTML, "<td>9000</td><td>8000</td>") || strings.Contains(content.HTML, "ПОСТОРОННЯЯ_ТАБЛИЦА")) {
+				t.Fatal("table structure lost")
+			}
+			var detail struct {
+				Material struct {
+					Quality string `json:"quality"`
+					Status  string `json:"status"`
+				} `json:"material"`
+			}
+			contentGet(t, api, owner, "/v1/materials/"+item.ID).decode(t, &detail)
+			if detail.Material.Quality != fixture.quality || detail.Material.Status != "ready" {
+				t.Fatal("card quality missing")
+			}
+			contentGet(t, api, other, "/v1/materials/"+item.ID+"/content").expectError(t, 404, "not_found")
+			var list struct {
+				Items []struct {
+					ID      string `json:"id"`
+					Quality string `json:"quality"`
+				} `json:"items"`
+			}
+			contentGet(t, api, owner, "/v1/materials").decode(t, &list)
+			found := false
+			for _, card := range list.Items {
+				if card.ID == item.ID {
+					found = card.Quality == fixture.quality
+				}
+			}
+			if !found {
+				t.Fatal("list quality missing")
+			}
+			req, err := http.NewRequestWithContext(t.Context(), "POST", api.baseURL+"/v1/materials/statuses", strings.NewReader(`{"ids":["`+item.ID+`"]}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.AddCookie(owner)
+			req.Header.Set("Origin", api.baseURL)
+			req.Header.Set("Content-Type", "application/json")
+			statusResponse, err := api.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if statusResponse.StatusCode != 200 {
+				t.Fatal("statuses failed")
+			}
+			var statuses struct {
+				Items []struct {
+					Quality string `json:"quality"`
+				} `json:"items"`
+			}
+			err = json.NewDecoder(statusResponse.Body).Decode(&statuses)
+			statusResponse.Body.Close()
+			if err != nil || len(statuses.Items) != 1 || statuses.Items[0].Quality != fixture.quality {
+				t.Fatal("status quality missing")
+			}
+			for _, mutation := range []string{`quality='unknown'`, `quality='partial',diagnostics='[]'`, `quality='complete',diagnostics='["teaser"]'`, `quality='partial',diagnostics='["secret"]'`, `quality='partial',diagnostics='["teaser","teaser"]'`} {
+				if _, err := db.Exec(t.Context(), "UPDATE material_copies SET "+mutation+" WHERE material_id=$1", item.ID); err == nil {
+					t.Fatal("invalid quality accepted", mutation)
+				}
+			}
+			cachedHTML[item.ID] = string(response.body)
+		})
+	}
+	for _, fixture := range []string{"login", "subscription", "challenge", "home", "catalog", "publications"} {
+		item := saveContent(t, api, owner, "http://source.test/processing/"+fixture+"/"+account.ID)
+		wait(item.ID, "failed")
+		contentGet(t, api, owner, "/v1/materials/"+item.ID+"/content").expectError(t, 409, "not_ready")
+		var detail struct {
+			Material struct {
+				Code string `json:"error_code"`
+			} `json:"material"`
+		}
+		contentGet(t, api, owner, "/v1/materials/"+item.ID).decode(t, &detail)
+		if detail.Material.Code != "article_not_found" {
+			t.Fatal("wrong non-article failure", fixture)
+		}
+	}
 	failedPath := "/processing/drop/" + account.ID
 	failed := saveContent(t, api, owner, "http://source.test"+failedPath)
 	wait(failed.ID, "failed")
@@ -265,6 +363,13 @@ func TestProcessing(t *testing.T) {
 		t.Fatal("automatic retry occurred")
 	}
 	control("/stop")
+	for id, expected := range cachedHTML {
+		response := contentGet(t, api, owner, "/v1/materials/"+id+"/content")
+		response.expectStatus(t, 200)
+		if string(response.body) != expected {
+			t.Fatal("formatted copy depends on original")
+		}
+	}
 	cached := read()
 	cached.expectStatus(t, 200)
 	if string(cached.body) != string(original.body) {

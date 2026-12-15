@@ -89,7 +89,7 @@ func TestClaimAndPublicationGuards(t *testing.T) {
 			}
 			var result Result
 			data := validResult(*job)
-			result = Result{ProtocolVersion: 1, MaterialID: job.MaterialID, AttemptNo: 1, FinalURL: data["final_url"].(string), Title: "Статья", ExtractorVersion: version, HTML: data["html"].(string), HTMLSHA256: data["html_sha256"].(string), Quality: "complete"}
+			result = Result{ProtocolVersion: 1, MaterialID: job.MaterialID, AttemptNo: 1, FinalURL: data["final_url"].(string), Title: "Статья", ExtractorVersion: version, HTML: data["html"].(string), HTMLSHA256: data["html_sha256"].(string), Quality: "complete", Diagnostics: []string{}}
 			published, err := worker.publish(t.Context(), *job, result)
 			if err != nil {
 				t.Fatal(err)

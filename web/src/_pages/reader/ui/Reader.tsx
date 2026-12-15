@@ -4,7 +4,12 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import styles from "./reader.module.css";
 
-type Copy = { title: string; html: string; final_url: string };
+type Copy = {
+  title: string;
+  html: string;
+  final_url: string;
+  quality?: "complete" | "partial";
+};
 
 export function Reader({ id }: { id: string }) {
   const heading = useRef<HTMLHeadingElement>(null);
@@ -42,6 +47,18 @@ export function Reader({ id }: { id: string }) {
     setStatus(0);
     setRequestNo((value) => value + 1);
   }
+  let original: string | undefined;
+  try {
+    const parsed = new URL(copy?.final_url ?? "");
+    if (
+      ["http:", "https:"].includes(parsed.protocol) &&
+      !parsed.username &&
+      !parsed.password
+    )
+      original = parsed.href;
+  } catch {
+    /* No unsafe original link is rendered. */
+  }
   return (
     <main className={styles.main}>
       <nav aria-label="Чтение">
@@ -55,6 +72,22 @@ export function Reader({ id }: { id: string }) {
             {copy.title ||
               new URL(copy.final_url).host + new URL(copy.final_url).pathname}
           </h1>
+          {copy.quality === "partial" && (
+            <section className={styles.warning} aria-label="Неполная копия">
+              <p role="status">
+                <strong>Статья сохранена не полностью</strong>
+              </p>
+              <p>
+                Доступный текст можно читать. Часть содержимого могла не
+                сохраниться.
+              </p>
+              {original && (
+                <a href={original} target="_blank" rel="noopener noreferrer">
+                  Открыть оригинал
+                </a>
+              )}
+            </section>
+          )}
           {/* Only the unchanged, server-sanitized saved copy enters this boundary. */}
           <article
             className={styles.content}

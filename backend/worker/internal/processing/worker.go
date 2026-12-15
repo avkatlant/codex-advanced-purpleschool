@@ -2,6 +2,7 @@ package processing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -43,8 +44,15 @@ func (w *Worker) claim(ctx context.Context) (*Job, error) {
 }
 
 func (w *Worker) publish(ctx context.Context, job Job, result Result) (bool, error) {
+	if !validQuality(result.Quality, result.Diagnostics) {
+		return false, errors.New("invalid copy quality")
+	}
+	diagnostics, err := json.Marshal(result.Diagnostics)
+	if err != nil {
+		return false, err
+	}
 	published := false
-	err := pgx.BeginFunc(ctx, w.DB, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, w.DB, func(tx pgx.Tx) error {
 		var locked string
 		err := tx.QueryRow(ctx, `SELECT m.id::text FROM materials m JOIN material_attempts a ON a.material_id=m.id AND a.attempt_no=$3
   WHERE m.id=$1 AND m.user_id=$2 AND m.current_attempt_no=$3 AND m.deleted_at IS NULL AND a.status='running' AND a.worker_id=$4 AND a.deadline_at>clock_timestamp()
@@ -53,8 +61,8 @@ func (w *Worker) publish(ctx context.Context, job Job, result Result) (bool, err
 			return err
 		}
 		var copyID string
-		err = tx.QueryRow(ctx, `INSERT INTO material_copies(material_id,user_id,attempt_no,title,final_url,extractor_version,html,html_sha256)
-  VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id::text`, job.MaterialID, job.UserID, job.AttemptNo, result.Title, result.FinalURL, result.ExtractorVersion, result.HTML, result.HTMLSHA256).Scan(&copyID)
+		err = tx.QueryRow(ctx, `INSERT INTO material_copies(material_id,user_id,attempt_no,title,final_url,extractor_version,html,html_sha256,quality,diagnostics)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id::text`, job.MaterialID, job.UserID, job.AttemptNo, result.Title, result.FinalURL, result.ExtractorVersion, result.HTML, result.HTMLSHA256, result.Quality, string(diagnostics)).Scan(&copyID)
 		if err != nil {
 			return err
 		}
