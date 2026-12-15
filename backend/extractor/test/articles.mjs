@@ -36,6 +36,7 @@ const imageVariants = {
   missing: '<img src="/images/missing.png" alt="Описание">',
 };
 for (const [kind, markup] of Object.entries(imageVariants)) articles['/images-'+kind] = `<html><head><title>Иллюстрации</title>${kind==='combined'?'<base href="http://source.test/images/">':''}</head><body><article><h1>Иллюстрации</h1><p>${paragraph}</p><figure>${markup}<figcaption>Подпись иллюстрации</figcaption></figure><p>${paragraph}</p></article></body></html>`;
+articles['/images-retry'] = articles['/images-normal'].replace(imageVariants.normal, imageVariants.normal + imageVariants.missing);
 articles['/images-all'] = articles['/images-normal'].replace(imageVariants.normal, Object.values(imageVariants).slice(0,4).join(''));
 articles['/images-unsafe'] = articles['/images-normal'].replace('/images/ok.png','http://127.0.0.1/blocked');
 articles['/images-unsafe-base'] = articles['/images-normal'].replace('<title>', '<base href="javascript:alert(1)"><title>');

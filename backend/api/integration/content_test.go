@@ -311,6 +311,76 @@ func TestProcessing(t *testing.T) {
 			t.Fatal("wrong non-article failure", fixture)
 		}
 	}
+	// The second fetch stays open until the owner has read the first version.
+	retryPath := "/processing/images-retry/" + account.ID
+	partial := saveContent(t, api, owner, "http://source.test"+retryPath)
+	wait(partial.ID, "succeeded")
+	newer := saveContent(t, api, owner, "http://source.test/processing/ok/newer-"+account.ID)
+	wait(newer.ID, "succeeded")
+	type version struct {
+		ID        string       `json:"id"`
+		HTML      string       `json:"html"`
+		Quality   string       `json:"quality"`
+		AttemptNo int          `json:"attempt_no"`
+		Material  materialCard `json:"material"`
+	}
+	readVersion := func() version {
+		res := contentGet(t, api, owner, "/v1/materials/"+partial.ID+"/content")
+		res.expectStatus(t, 200)
+		var v version
+		res.decode(t, &v)
+		return v
+	}
+	before := readVersion()
+	src := regexp.MustCompile(`<img[^>]*src="([^"]+)"`).FindStringSubmatch(before.HTML)
+	if len(src) != 2 || before.ID == "" || before.Quality != "partial" || before.AttemptNo != 1 {
+		t.Fatal("expected partial copy with a saved image")
+	}
+	resource := strings.Replace(src[1], "/api/", "/v1/", 1)
+	image := contentGet(t, api, owner, resource)
+	image.expectStatus(t, 200)
+	retry := func(cookie *http.Cookie, origin, body string) loginResponse {
+		res, err := retryRequest(api, cookie, partial.ID, body, origin, "application/json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	first := `{"expected_attempt_no":1}`
+	retry(nil, api.baseURL, first).expectError(t, 401, "unauthorized")
+	retry(other, api.baseURL, first).expectError(t, 404, "not_found")
+	retry(owner, "https://attacker.example", first).expectError(t, 403, "invalid_origin")
+	started := checkConcurrentRetry(t, api, owner, partial, 2)
+	until := time.Now().Add(5 * time.Second)
+	for count(retryPath) < 2 && time.Now().Before(until) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if count(retryPath) != 2 {
+		t.Fatal("second fetch not held")
+	}
+	retry(owner, api.baseURL, first).expectError(t, 409, "retry_conflict")
+	retry(owner, api.baseURL, `{"expected_attempt_no":2}`).expectError(t, 409, "retry_conflict")
+	hits := count("/images/ok.png")
+	var list, statuses struct {
+		Items []materialCard `json:"items"`
+	}
+	contentGet(t, api, owner, "/v1/materials").decode(t, &list)
+	statusRequest(t, api, owner, `{"ids":["`+partial.ID+`"]}`, api.baseURL, "application/json").decode(t, &statuses)
+	during := readVersion()
+	if started.PublishedCopyID != before.ID || started.PublishedAttemptNo != 1 || started.Quality != "partial" || started.ErrorCode != "" ||
+		len(list.Items) < 2 || list.Items[0].ID != newer.ID || list.Items[1] != started ||
+		len(statuses.Items) != 1 || statuses.Items[0] != started || during.Material != started ||
+		during.ID != before.ID || during.HTML != before.HTML || during.AttemptNo != 1 || during.Quality != "partial" {
+		t.Fatal("retry lost position, copy or attempt metadata")
+	}
+	contentGet(t, api, other, resource).expectError(t, 404, "not_found")
+	contentGet(t, api, other, "/v1/materials/"+partial.ID+"/content").expectError(t, 404, "not_found")
+	again := contentGet(t, api, owner, resource)
+	again.expectStatus(t, 200)
+	if !bytes.Equal(again.body, image.body) || count(retryPath) != 2 || count("/images/ok.png") != hits {
+		t.Fatal("reading during retry changed the image or contacted the source")
+	}
+	control("/release?path=" + retryPath)
 	failedPath := "/processing/drop/" + account.ID
 	failed := saveContent(t, api, owner, "http://source.test"+failedPath)
 	wait(failed.ID, "failed")
