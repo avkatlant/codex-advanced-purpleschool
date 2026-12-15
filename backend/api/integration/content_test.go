@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -177,9 +179,12 @@ func TestProcessing(t *testing.T) {
 	}
 	// Real extractor -> worker -> SQL -> authenticated API, with offline reads below.
 	cachedHTML := map[string]string{}
+	cachedImages := map[string][]byte{}
 	for _, fixture := range []struct{ path, quality string }{
 		{"table-24", "complete"}, {"table-25", "complete"}, {"table-200", "complete"},
 		{"bare-table-24", "complete"}, {"bare-table-25", "complete"},
+		{"images-normal", "complete"}, {"images-lazy", "complete"}, {"images-srcset", "complete"}, {"images-picture", "complete"}, {"images-combined", "complete"}, {"images-all", "complete"}, {"images-missing", "partial"},
+		{"images-div-normal", "complete"}, {"images-div-lazy", "complete"}, {"images-div-srcset", "complete"}, {"images-div-picture", "complete"}, {"images-div-combined", "complete"}, {"images-div-missing", "partial"}, {"images-div-loss", "partial"},
 		{"short", "complete"}, {"teaser", "partial"}, {"partial", "partial"}, {"loss", "partial"},
 	} {
 		t.Run(fixture.path, func(t *testing.T) {
@@ -254,6 +259,39 @@ func TestProcessing(t *testing.T) {
 			for _, mutation := range []string{`quality='unknown'`, `quality='partial',diagnostics='[]'`, `quality='complete',diagnostics='["teaser"]'`, `quality='partial',diagnostics='["secret"]'`, `quality='partial',diagnostics='["teaser","teaser"]'`} {
 				if _, err := db.Exec(t.Context(), "UPDATE material_copies SET "+mutation+" WHERE material_id=$1", item.ID); err == nil {
 					t.Fatal("invalid quality accepted", mutation)
+				}
+			}
+			if strings.HasPrefix(fixture.path, "images-") {
+				if strings.Contains(content.HTML, "srcset") || strings.Contains(content.HTML, "data-src") || strings.Contains(content.HTML, `src="http`) || !strings.Contains(content.HTML, "Подпись иллюстрации") {
+					t.Fatal("unsafe or lost illustration")
+				}
+				sources := regexp.MustCompile(`<img[^>]*src="([^"]+)"`).FindAllStringSubmatch(content.HTML, -1)
+				expected := 1
+				if fixture.path == "images-all" {
+					expected = 4
+				}
+				if fixture.path == "images-missing" || fixture.path == "images-div-missing" {
+					expected = 0
+				}
+				if len(sources) != expected {
+					t.Fatal("illustration count", len(sources), fixture.path)
+				}
+				if expected > 0 && !strings.Contains(content.HTML, `alt="Описание"`) {
+					t.Fatal("image alt lost", fixture.path)
+				}
+				for _, source := range sources {
+					path := strings.Replace(source[1], "/api/", "/v1/", 1)
+					contentGet(t, api, nil, path).expectError(t, 401, "unauthorized")
+					contentGet(t, api, other, path).expectError(t, 404, "not_found")
+					image := contentGet(t, api, owner, path)
+					image.expectStatus(t, 200)
+					if len(image.body) != 512 || image.http.Header.Get("Content-Type") != "image/png" || image.http.Header.Get("X-Content-Type-Options") != "nosniff" {
+						t.Fatal("invalid image response")
+					}
+					if strings.Contains(string(image.body), "staging/") {
+						t.Fatal("internal key leaked")
+					}
+					cachedImages[path] = append([]byte{}, image.body...)
 				}
 			}
 			cachedHTML[item.ID] = string(response.body)
@@ -362,7 +400,30 @@ func TestProcessing(t *testing.T) {
 	if count(failedPath) != 1 {
 		t.Fatal("automatic retry occurred")
 	}
+	for imagePath := range cachedImages {
+		parts := strings.Split(imagePath, "/")
+		itemID := parts[3]
+		if _, err := db.Exec(t.Context(), `UPDATE materials SET deleted_at=clock_timestamp() WHERE id=$1`, itemID); err != nil {
+			t.Fatal(err)
+		}
+		contentGet(t, api, owner, imagePath).expectError(t, 404, "not_found")
+		// Keep the remaining fixtures for offline verification.
+		delete(cachedHTML, itemID)
+		for path := range cachedImages {
+			if strings.Contains(path, "/"+itemID+"/") {
+				delete(cachedImages, path)
+			}
+		}
+		break
+	}
 	control("/stop")
+	for path, expected := range cachedImages {
+		image := contentGet(t, api, owner, path)
+		image.expectStatus(t, 200)
+		if !bytes.Equal(image.body, expected) {
+			t.Fatal("image depends on stopped source")
+		}
+	}
 	for id, expected := range cachedHTML {
 		response := contentGet(t, api, owner, "/v1/materials/"+id+"/content")
 		response.expectStatus(t, 200)

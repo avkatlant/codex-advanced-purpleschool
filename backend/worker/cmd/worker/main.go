@@ -35,7 +35,7 @@ func main() {
 	}
 	defer db.Close()
 	host, _ := os.Hostname()
-	worker := processing.Worker{DB: db, ExtractorURL: address, ID: host + "-" + strconv.Itoa(os.Getpid())}
+	worker := processing.Worker{Objects: processing.NewS3Store(), DB: db, ExtractorURL: address, ID: host + "-" + strconv.Itoa(os.Getpid())}
 	log.Print("worker started")
 	for ctx.Err() == nil {
 		worked, err := worker.RunOne(ctx)

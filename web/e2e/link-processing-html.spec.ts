@@ -28,6 +28,17 @@ test("@processing @errors formatted HTML, partial warnings and non-articles acro
     ["table-24", "complete"],
     ["table-25", "complete"],
     ["table-200", "complete"],
+    ["images-normal", "complete"],
+    ["images-lazy", "complete"],
+    ["images-srcset", "complete"],
+    ["images-picture", "complete"],
+    ["images-combined", "complete"],
+    ["images-div-normal", "complete"],
+    ["images-div-lazy", "complete"],
+    ["images-div-srcset", "complete"],
+    ["images-div-picture", "complete"],
+    ["images-div-combined", "complete"],
+    ["images-missing", "partial"],
     ["short", "complete"],
     ["teaser", "partial"],
     ["partial", "partial"],
@@ -102,6 +113,37 @@ test("@processing @errors formatted HTML, partial warnings and non-articles acro
         await expect(original).toHaveAttribute("rel", "noopener noreferrer");
         await original.focus();
         await expect(original).toBeFocused();
+      }
+      if (item.kind.startsWith("images-")) {
+        const article = page.getByRole("article", {
+          name: "Сохранённая статья",
+        });
+        await expect(article.locator("figcaption")).toHaveText(
+          "Подпись иллюстрации",
+        );
+        const images = article.locator("img");
+        await expect(images).toHaveCount(
+          item.kind === "images-missing" ? 0 : 1,
+        );
+        if (item.kind !== "images-missing") {
+          await expect(images).toHaveAttribute("alt", "Описание");
+          await expect(images).toHaveAttribute(
+            "src",
+            new RegExp(`^/api/materials/${item.id}/resources/1-1$`),
+          );
+          await expect
+            .poll(() =>
+              images.evaluate(
+                (node) => (node as HTMLImageElement).naturalWidth,
+              ),
+            )
+            .toBeGreaterThan(0);
+        }
+        expect(
+          await article
+            .locator("[srcset],[data-src],picture,source,style")
+            .count(),
+        ).toBe(0);
       }
       if (item.kind.startsWith("table-")) {
         await expect(

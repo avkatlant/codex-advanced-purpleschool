@@ -25,3 +25,30 @@ articles["/base"] = '<html><head><title>Ссылки</title><base href="https://
 articles["/unsafe-base"] = articles["/base"].replace('https://source.test/final/', 'javascript:alert(1)');
 
 export const attacks = `<p style="color:red" onclick="alert(1)">Безопасный текст</p><script>alert(1)</script><style>body{display:none}</style><form action="https://evil.invalid"><input name="password"></form><iframe src="https://evil.invalid"></iframe><svg><a xlink:href="javascript:alert(1)">bad</a></svg><math><mtext><img src=x onerror=alert(1)></mtext></math><img src="https://evil.invalid/a"><a href="javascript:alert(1)">bad</a><a href="data:text/html,test">data</a><a href="https://example.com/">safe</a><pre><code>x = 1</code></pre>`;
+
+// Each source selection mode has a distinct fixture and a combined article.
+const imageVariants = {
+  normal: '<img src="/images/ok.png" alt="Описание">',
+  lazy: '<img src="/images/placeholder.png" data-src="/images/ok.png" alt="Описание">',
+  srcset: '<img src="/images/placeholder.png" srcset="/images/small.png 320w, /images/ok.png 1280w" alt="Описание">',
+  picture: '<picture><source type="image/svg+xml" srcset="/images/unsafe.svg"><source type="image/png" srcset="/images/small.png 1x, /images/ok.png 2x"><img src="/images/placeholder.png" alt="Описание"></picture>',
+  combined: '<picture><source type="image/png" data-srcset="ok.png 2x, small.png 1x"><img src="data:image/gif;base64,AAAA" data-src="placeholder.png" alt="Описание"></picture>',
+  missing: '<img src="/images/missing.png" alt="Описание">',
+};
+for (const [kind, markup] of Object.entries(imageVariants)) articles['/images-'+kind] = `<html><head><title>Иллюстрации</title>${kind==='combined'?'<base href="http://source.test/images/">':''}</head><body><article><h1>Иллюстрации</h1><p>${paragraph}</p><figure>${markup}<figcaption>Подпись иллюстрации</figcaption></figure><p>${paragraph}</p></article></body></html>`;
+articles['/images-all'] = articles['/images-normal'].replace(imageVariants.normal, Object.values(imageVariants).slice(0,4).join(''));
+articles['/images-unsafe'] = articles['/images-normal'].replace('/images/ok.png','http://127.0.0.1/blocked');
+articles['/images-unsafe-base'] = articles['/images-normal'].replace('<title>', '<base href="javascript:alert(1)"><title>');
+articles['/images-userinfo'] = articles['/images-normal'].replace('/images/ok.png','http://user:pass@source.test/images/ok.png');
+articles['/images-private-base'] = articles['/images-normal'].replace('<title>', '<base href="http://127.0.0.1/"><title>').replace('/images/ok.png','blocked');
+
+articles['/path/article'] = articles['/images-normal'].replace('/images/ok.png','../images/ok.png');
+articles['/images-mixed'] = articles['/images-normal'].replace('/images/ok.png','http://mixed.test/blocked');
+articles['/images-scheme'] = articles['/images-normal'].replace('/images/ok.png','file:///etc/passwd');
+articles['/images-redirect'] = articles['/images-normal'].replace('/images/ok.png','/images/redirect?to=http://127.0.0.1/blocked');
+
+// Exercise Readability selection instead of the semantic article/main recovery path.
+for (const kind of ['normal','lazy','srcset','picture','combined','missing']) {
+  articles['/images-div-'+kind] = articles['/images-'+kind].replace('<article>','<div class="article-content">').replace('</article>','</div>');
+}
+articles['/images-div-loss'] = articles['/images-div-normal'].replace('</body>', '<div class="sidebar"><img src="/images/removed.png" alt="Второстепенная"></div></body>');
