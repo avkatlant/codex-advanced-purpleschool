@@ -7,14 +7,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"testing"
 )
 
 type memoryObjects struct {
-	objects map[string][]byte
-	fail    bool
-	unknown bool
-	deleted int
+	objects    map[string][]byte
+	fail       bool
+	unknown    bool
+	deleted    int
+	failDelete bool
 }
 
 func (s *memoryObjects) Put(_ context.Context, key string, r Resource) error {
@@ -28,6 +30,9 @@ func (s *memoryObjects) Put(_ context.Context, key string, r Resource) error {
 	return nil
 }
 func (s *memoryObjects) Delete(_ context.Context, key string) error {
+	if s.failDelete {
+		return errors.New("delete unavailable")
+	}
 	delete(s.objects, key)
 	s.deleted++
 	return nil
@@ -35,10 +40,12 @@ func (s *memoryObjects) Delete(_ context.Context, key string) error {
 
 func imageResult(job Job) Result {
 	data := append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 504)...)
+	data[len(data)-1] = byte(job.AttemptNo)
 	hash := sha256.Sum256(data)
-	html := `<p>Article</p><img src="` + resourceURL(job, "1-1") + `" alt="alt">`
+	id := strconv.Itoa(job.AttemptNo) + "-1"
+	html := `<p>Article</p><img src="` + resourceURL(job, id) + `" alt="alt">`
 	htmlHash := sha256.Sum256([]byte(html))
-	return Result{HTML: html, HTMLSHA256: hex.EncodeToString(htmlHash[:]), Title: "Article", FinalURL: "http://example.com", ExtractorVersion: extractorVersion, Quality: "complete", Diagnostics: []string{}, Resources: []Resource{{ID: "1-1", ContentType: "image/png", Data: data, SHA256: hex.EncodeToString(hash[:])}}}
+	return Result{ProtocolVersion: 1, MaterialID: job.MaterialID, AttemptNo: job.AttemptNo, ContentType: "text/html; charset=utf-8", HTML: html, HTMLSHA256: hex.EncodeToString(htmlHash[:]), Title: "Article", FinalURL: "http://example.com", ExtractorVersion: extractorVersion, Quality: "complete", Diagnostics: []string{}, Resources: []Resource{{ID: id, ContentType: "image/png", Data: data, SHA256: hex.EncodeToString(hash[:])}}}
 }
 
 func TestResourcePublicationAndCleanup(t *testing.T) {

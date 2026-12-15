@@ -381,6 +381,7 @@ func TestProcessing(t *testing.T) {
 		t.Fatal("reading during retry changed the image or contacted the source")
 	}
 	control("/release?path=" + retryPath)
+	checkCopyReplacement(t, api, account, owner, other, cachedHTML, cachedImages)
 	failedPath := "/processing/drop/" + account.ID
 	failed := saveContent(t, api, owner, "http://source.test"+failedPath)
 	wait(failed.ID, "failed")
