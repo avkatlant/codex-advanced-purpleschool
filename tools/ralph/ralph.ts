@@ -30,22 +30,24 @@ function showPlan(task: Task | undefined, phase: string, config: Config, skipPre
   console.log(task ? `Выбрана задача #${task.number}: ${task.title}` : 'Нет подходящих задач');
   console.log(skipPreflight ? 'Preflight пропущен' : 'Preflight на чистой ветке фазы → preflight.log');
   if (!skipPreflight) for (const command of config.checks) console.log(formatCommand(command));
+  const beforeReview = config.review.enabled && config.beforeReview;
   const commands = task ? [
     ['git', 'fetch', 'origin'], ['git', 'switch', '-c', phase, 'origin/main'],
     ['git', 'push', '-u', 'origin', phase], ['git', 'switch', '-c', `issue-${task.number}`, phase],
     ['go', 'env', 'GOCACHE', 'GOMODCACHE'],
     codexArgs({ schema: '<schema>', report: '<report-1.json>', cache: ['<GOCACHE>', '<GOMODCACHE>'] }),
     codexArgs({ schema: '<schema>', report: '<report-N.json>', cache: ['<GOCACHE>', '<GOMODCACHE>'], threadId: '<thread_id>' }),
-    ['git', 'status', '--porcelain'], ...config.checks, ['git', 'add', '-A'],
+    ['git', 'status', '--porcelain'], ...(beforeReview || config.checks), ['git', 'add', '-A'],
     ...(config.review.enabled ? [
       ['git', 'diff', '--cached', '--no-color'], reviewArgs('<review.schema.json>', '<review-N.json>'),
     ] : []),
+    ...(beforeReview ? config.checks : []),
     ['git', 'commit', '-m', '<commit_message>'], ['git', 'switch', phase],
     ['git', 'merge', '--no-ff', `issue-${task.number}`], ['git', 'push', 'origin', phase],
     ['gh', 'issue', 'close', String(task.number), '--comment', '<summary>'],
   ] : [];
   console.log(`Условный план: ветки обновляются из origin через --ff-only; конфликты merge решает отдельный вызов Codex с внешними проверками; при красных проверках до ${config.maxFixAttempts} возвратов через resume и один fallback с нуля на задачу; blocked сохраняется в stash.`);
-  console.log(config.review.enabled ? 'Зелёные проверки → read-only ревью → approve → коммит; замечания расходуют общий maxFixAttempts.' : 'Ревью выключено.');
+  console.log(config.review.enabled ? 'Зелёные проверки → read-only ревью → approve → коммит после всех проверок; замечания расходуют общий maxFixAttempts.' : 'Ревью выключено.');
   for (const command of commands) console.log(formatCommand(command));
   console.log(`При остановке: summary.md → PR ${phase} → main (описание нового или комментарий существующего).`);
   console.log(`ralph-failed → stash и следующая задача; предохранитель ${config.maxConsecutiveFailures}; бюджеты: минуты ${config.maxMinutes ?? 'без лимита'}, токены ${config.maxTokens ?? 'без лимита'}.`);

@@ -32,7 +32,7 @@ export async function runIteration(context: Context, task: Task, phase: string, 
     let result = await runAgent(context, directory, renderPrompt(template, task), schema, attempt);
     for (let fixes = 0; ; fixes++) {
       const { report } = result;
-      const checkLog = join(directory, `check-${attempt}.log`);
+      let checkLog = join(directory, `check-${attempt}.log`);
       if (report.status === 'blocked') {
         await blockTask(context, task, report.summary);
         await parkBlockedChanges(context, phase, task.number, run);
@@ -44,7 +44,8 @@ export async function runIteration(context: Context, task: Task, phase: string, 
         return failed(report.summary, lastDetails);
       }
       let feedback = '', reviewNotes = '';
-      if (await runChecks(context, config.checks, checkLog)) {
+      const beforeReview = config.review.enabled && config.beforeReview;
+      if (await runChecks(context, beforeReview || config.checks, checkLog)) {
         let approved = true;
         if (config.review.enabled) {
           const review = await runReview(context, task, directory, reviewRound + 1, config.review.blockingPriorities, previousReview);
@@ -52,6 +53,15 @@ export async function runIteration(context: Context, task: Task, phase: string, 
           previousReview = review.report;
           approved = !review.blocking;
           reviewNotes = review.blocking ? reviewFeedback(review.report, config.review.blockingPriorities) || 'Ревью требует исправлений' : '';
+        }
+        if (approved && beforeReview) {
+          const reviewed = await diffHash(context);
+          checkLog = join(directory, `final-${attempt}.log`);
+          approved = await runChecks(context, config.checks, checkLog);
+          if (approved && reviewed !== await diffHash(context)) {
+            approved = false;
+            feedback = 'Финальные проверки изменили файлы после ревью';
+          }
         }
         if (approved && await commitIssue(context, task.number, report.commit_message, checkLog)) {
           await mergeAndPush(context, phase, task.number, resolveConflicts);
@@ -61,7 +71,7 @@ export async function runIteration(context: Context, task: Task, phase: string, 
           return outcome;
         }
       }
-      if (!reviewNotes) feedback = tailCheckLog(checkLog);
+      if (!reviewNotes && !feedback) feedback = tailCheckLog(checkLog);
       lastDetails = reviewNotes || feedback;
       if (fixes === config.maxFixAttempts) {
         return failed(`исчерпаны ${config.maxFixAttempts} возврата на исправление`, reviewNotes || feedback);

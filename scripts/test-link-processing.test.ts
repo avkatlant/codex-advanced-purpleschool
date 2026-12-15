@@ -39,6 +39,14 @@ else if (args.includes('ps')) console.log('test-container');
   return { result, calls };
 }
 
+test('short deadlines only apply to the disposable deadline suite', () => {
+  const { result, calls } = run('test-deadlines', '3');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(calls.some(args => args.join(' ').includes("interval '5 seconds'")));
+  assert.equal(calls.filter(args => args.includes('SHORT_DEADLINES=1')).length, 2);
+  assert.ok(calls.some(args => args.includes('down') && args.includes('--volumes')));
+});
+
 for (const phase of ['1', '2', '3', '4', '99']) {
   test(`make test accepts inherited PHASE=${phase} and keeps API-only checks`, () => {
     const { result, calls } = run('test', phase);
@@ -52,6 +60,8 @@ for (const phase of ['1', '2', '3', '4', '99']) {
     const { result, calls } = run('test-link-processing', phase);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.ok(calls.some(args => args.includes('api-tests')));
+    assert.equal(calls.filter(args => args.includes('SHORT_DEADLINES=0')).length, 2);
+    assert.ok(!calls.some(args => args.join(' ').includes('ALTER TABLE')));
     assert.ok(calls.some(args => args.includes('worker-tests')));
     assert.ok(calls.some(args => args.includes('test:e2e')));
     assert.equal(calls.some(args => args.includes('s3-tests')), phase !== '1');

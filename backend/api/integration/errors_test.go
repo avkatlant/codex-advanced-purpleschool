@@ -24,6 +24,13 @@ func sourceCount(t *testing.T, path string) int {
 	return stats[path]
 }
 
+func deadlineBudget() time.Duration {
+	if os.Getenv("SHORT_DEADLINES") == "1" {
+		return 5 * time.Second
+	}
+	return 180 * time.Second
+}
+
 func TestQueueDeadline(t *testing.T) {
 	if os.Getenv("QUEUE_DEADLINE_TESTS") != "1" {
 		t.Skip("full isolated suite with worker stopped required")
@@ -32,11 +39,10 @@ func TestQueueDeadline(t *testing.T) {
 	_, owner := materialSession(t, api)
 	path := "/processing/ok/queued-" + loginTestEmail()
 	card := saveContent(t, api, owner, "http://source.test"+path)
-	if card.DeadlineAt.Sub(card.CreatedAt) != 180*time.Second {
+	if card.DeadlineAt.Sub(card.CreatedAt) != deadlineBudget() {
 		t.Fatal("deadline must include queue time")
 	}
 	db := contentDB(t)
-	// No shortened clock: the API and periodic sweep must survive a real 180-second wait.
 	for time.Now().Before(card.DeadlineAt.Add(500 * time.Millisecond)) {
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -106,9 +112,11 @@ func TestProcessingErrors(t *testing.T) {
 			}
 		})
 	}
-	// A real stalled source consumes the remaining common 180-second budget.
 	path := "/processing/slow/deadline-" + loginTestEmail()
 	card := saveContent(t, api, owner, "http://source.test"+path)
+	if card.DeadlineAt.Sub(card.CreatedAt) != deadlineBudget() {
+		t.Fatal("unexpected stalled source deadline")
+	}
 	for time.Now().Before(card.DeadlineAt.Add(time.Second)) {
 		time.Sleep(100 * time.Millisecond)
 	}

@@ -63,8 +63,9 @@ make build
 
 `make test-ralph` запускает тесты раннера и выбора накопленных проверок без GitHub, Codex и Docker. Они также входят
 в `make check`. Для агента Ralph переменная `RALPH_AGENT=1` исключает из
-`make check` Docker/Playwright-набор; внешний раннер всегда выполняет полный
-`make check` и `make test`.
+`make check` Docker/Playwright-набор. Перед ревью Ralph запускает `make check RALPH_AGENT=1`
+и `make test-deadlines` с лимитом 5 секунд во временной БД. На preflight и перед коммитом
+выполняются полные `make check` и `make test` со штатным лимитом 180 секунд.
 
 ## Git-хуки
 

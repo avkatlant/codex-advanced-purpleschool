@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 mode=${1:-test}
 case "$mode" in
-  test|record|api) ;;
+  test|record|api|deadlines) ;;
   *) echo "Unknown mode: $mode" >&2; exit 1 ;;
 esac
 phase=${PHASE:-1}
@@ -38,6 +38,21 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+test_deadlines() {
+  compose run --rm -e QUEUE_DEADLINE_TESTS=1 -e SHORT_DEADLINES="$1" -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestQueueDeadline$' -count=1 -v ./integration
+  compose restart api
+  compose up --build --wait worker
+  compose run --rm -e PROCESSING_ERROR_TESTS=1 -e SHORT_DEADLINES="$1" -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^Test(ProcessingErrors|ExpiredQueueNotFetched)$' -count=1 -v ./integration
+}
+
+if [ "$mode" = deadlines ]; then
+  compose up --build --wait api extractor
+  compose build api-tests
+  compose exec -T postgres psql -U readlater_test -d readlater_test -c \
+    "ALTER TABLE material_attempts ALTER COLUMN deadline_at SET DEFAULT (now() + interval '5 seconds')"
+  test_deadlines 1
+  exit 0
+fi
 if [ "$mode" = api ]; then
   compose up --build --wait api
   compose run --build --rm api-tests
@@ -76,11 +91,7 @@ else
   # Old regressions create queued jobs; discard only this invocation's tmpfs test data.
   compose exec -T postgres psql -U readlater_test -d readlater_test -v ON_ERROR_STOP=1 -c 'TRUNCATE users CASCADE'
   compose run --build --rm worker-tests
-  # Exercise the actual 180-second queue budget before starting any worker.
-  compose run --rm -e QUEUE_DEADLINE_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestQueueDeadline$' -count=1 -v ./integration
-  compose restart api
-  compose up --build --wait worker
-  compose run --rm -e PROCESSING_ERROR_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^Test(ProcessingErrors|ExpiredQueueNotFetched)$' -count=1 -v ./integration
+  test_deadlines 0
   # Fail an image attempt against genuinely unavailable storage, then restore it.
   compose stop minio
   compose run --rm -e STORAGE_UNAVAILABLE_TESTS=1 -e PROCESSING_SOURCE_ADMIN=http://fetch-source:8082 api-tests go test -tags integration -run '^TestProcessingStorageUnavailable$' -count=1 -v ./integration

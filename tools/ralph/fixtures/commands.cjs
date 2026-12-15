@@ -46,7 +46,7 @@ if (tool === 'go') {
   else state.checks++;
   for (let line = 0; line < (state.checkLines ?? 0); line++) process.stdout.write(`CHECK_LINE_${state.checks}_${line}\n`);
   if (process.env.RALPH_AGENT !== '0') throw new Error('External checks must reset RALPH_AGENT');
-  if (preflight ? state.preflightRed : state.mode === 'retry' && state.checks === 1 || state.mode === 'red' || state.checks <= (state.failChecks ?? 0)) {
+  if (preflight ? state.preflightRed : state.mode === 'retry' && state.checks === 1 || state.mode === 'red' || state.checks === state.failCheckAt || state.checks <= (state.failChecks ?? 0)) {
     process.stderr.write('EXTERNAL_CHECK_FAILURE\n'); exit = 1;
   }
 } else if (tool === 'codex') {
