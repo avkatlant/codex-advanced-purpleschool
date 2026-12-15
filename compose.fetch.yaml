@@ -1,4 +1,22 @@
 services:
+  extractor-browser:
+    profiles: [browser]
+    build:
+      context: ./backend/extractor
+      target: browser-runtime
+    network_mode: none
+    stdin_open: true
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./infra/chromium/seccomp.json
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 128
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid"]
+
   extractor:
     build: ./backend/extractor
     command: ["node", "--max-old-space-size=96", "loader.mjs"]

@@ -6,7 +6,7 @@
 | --- | --- |
 | `web/` | Фронтенд на Next.js с App Router и TypeScript |
 | `backend/api/` | HTTP API на Go |
-| `backend/extractor/` | Изолированная HTTP/HTTPS-загрузка, извлечение и очистка простой HTML-статьи |
+| `backend/extractor/` | Изолированная HTTP/HTTPS-загрузка, очистка HTML и отдельный offline Chromium |
 | `backend/worker/` | Отдельный Go-воркер PostgreSQL-заданий, проверка и публикация HTML-копий |
 | `infra/postgres/init/` | SQL, который включает pgvector при первом запуске базы |
 
@@ -435,3 +435,24 @@ bucket readlater. Приложение не создаёт bucket и не упр
 `make record-link-processing SPEC=link-processing-html.spec.ts` и basic.spec.ts.
 В Ralph БД/Node/Playwright/build выполняет внешний раннер, отдельный визуальный
 осмотр и записи не требуются.
+
+### Изолированный offline Chromium (#26)
+
+`make test-link-processing PHASE=3` накапливает фазы 1–2, включая S3, и добавляет
+проверки настоящего Chromium: отложенный текст локальной страницы, чистые
+контексты, активный sandbox/seccomp, отмена без оставшихся процессов и запрет
+прямых соединений без Playwright route. Новый `extractor-browser` запускается
+из отдельного рабочего образа того же Node-контура с `network_mode: none`,
+без credentials, томов и портов, как UID 1000. Его бюджеты — 512 МиБ, 0.5 CPU,
+128 PID; прежние ограничения extractor/egress сохранены. Chromium
+159.0.8154.6/revision 1255 закреплён через playwright-core 1.65.2 и lockfile.
+
+`make build` собирает также браузерный образ. Хост Docker должен разрешать
+непривилегированные user namespaces и seccomp: отключение sandbox не является
+допустимым способом запуска. Для накопленного прогона по-прежнему нужны
+Go 1.26+, pnpm, зависимости web и его Playwright Chromium; браузер нового
+сервиса устанавливается внутри образа при сборке. Команды подачи синтетической
+страницы через stdin, ограничения и устройство изоляции — в
+[инструкции extractor](backend/extractor/README.md#offline-chromium-26-начало-фазы-3).
+Загрузка внешних ресурсов, очередь и подключение к пользовательскому `/extract`
+в эту задачу не входят; возвращаемый DOM требует последующей очистки.

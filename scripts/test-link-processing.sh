@@ -29,11 +29,11 @@ cleanup() {
   result=$?
   if [ "$result" -ne 0 ]; then
     compose ps -a || true
-    compose logs --no-color --tail 200 worker extractor fetch-egress || true
+    compose --profile browser logs --no-color --tail 200 worker extractor fetch-egress extractor-browser || true
     compose exec -T postgres psql -U readlater_test -d readlater_test -c \
       'SELECT attempt_no,status,error_code,error_stage,requested_at,started_at,deadline_at,finished_at FROM material_attempts ORDER BY requested_at DESC LIMIT 30' || true
   fi
-  compose --profile s3 down --volumes --remove-orphans
+  compose --profile browser --profile s3 down --volumes --remove-orphans
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -72,7 +72,7 @@ if [ "$mode" = record ]; then
 else
   compose run --build --rm api-tests
   compose exec -T extractor node --test --test-concurrency=1 test/*.test.mjs
-  api_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q api)")
+  api_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"${project}_default\").IPAddress}}" "$(compose ps -q api)")
   db_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q postgres)")
   source_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(compose ps -q fetch-source)")
   compose exec -T -e APPLICATION_API_IP="$api_ip" -e APPLICATION_DB_IP="$db_ip" -e SOURCE_IP="$source_ip" extractor node --test --test-concurrency=1 test/container/egress.test.mjs test/container/extract.test.mjs
@@ -83,6 +83,7 @@ else
   for service in extractor fetch-egress; do
     container_id=$(compose ps -q "$service")
     test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.Config.User}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' "$container_id")" = 'true node 268435456 64'
+    test "$(docker inspect -f '{{.HostConfig.NanoCpus}}' "$container_id")" = 500000000
     test -z "$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}bind{{end}}{{end}}' "$container_id")"
     test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$container_id")" = 0
   done
@@ -122,5 +123,30 @@ else
     for service in extractor fetch-egress; do
       compose exec -T -e S3_IP="$s3_ip" "$service" node --test test/container/s3-isolation.test.mjs
     done
+  fi
+  if [ "$phase" -ge 3 ]; then
+    # The accumulated offline-reader scenario stopped both source listeners.
+    compose restart fetch-source
+    compose up --wait fetch-source
+    compose --profile browser up --build -d extractor-browser
+    browser_id=$(compose --profile browser ps -q extractor-browser)
+    test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$browser_id")" = none
+    test "$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}} {{.Config.User}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}' "$browser_id")" = 'true node 536870912 128'
+    test "$(docker inspect -f '{{.HostConfig.NanoCpus}}' "$browser_id")" = 500000000
+    test "$(docker inspect -f '{{.HostConfig.CapDrop}}' "$browser_id")" = '[ALL]'
+    test "$(docker inspect -f '{{.HostConfig.Init}}' "$browser_id")" = true
+    security=$(docker inspect -f '{{.HostConfig.SecurityOpt}}' "$browser_id")
+    case "$security" in *no-new-privileges:true*) ;; *) exit 1 ;; esac
+    case "$security" in *seccomp=*) ;; *) exit 1 ;; esac
+    test -z "$(docker inspect -f '{{range .Mounts}}{{if or (eq .Type "bind") (eq .Type "volume")}}persistent{{end}}{{end}}' "$browser_id")"
+    test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$browser_id")" = 0
+    # fetch-egress has two networks; select the IP reachable by the loader.
+    egress_ip=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{if eq .NetworkID \"$network_id\"}}{{.IPAddress}}{{end}}{{end}}" "$(compose ps -q fetch-egress)")
+    extractor_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$extractor_id")
+    source_hits=$(compose exec -T fetch-source node -e 'fetch("http://127.0.0.1:8082/stats").then(r=>r.json()).then(s=>console.log(s["/browser-denied"]??0))')
+    compose exec -T -e APPLICATION_API_IP="$api_ip" -e APPLICATION_DB_IP="$db_ip" \
+      -e SOURCE_IP="$source_ip" -e S3_IP="$s3_ip" -e EGRESS_IP="$egress_ip" -e EXTRACTOR_IP="$extractor_ip" \
+      extractor-browser node --test --test-concurrency=1 test/container/browser.test.mjs
+    test "$(compose exec -T fetch-source node -e 'fetch("http://127.0.0.1:8082/stats").then(r=>r.json()).then(s=>console.log(s["/browser-denied"]??0))')" = "$source_hits"
   fi
 fi

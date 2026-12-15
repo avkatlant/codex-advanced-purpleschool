@@ -17,4 +17,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -
 COPY test ./test
 USER node
 
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS browser-runtime
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+WORKDIR /opt/browser
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY package.json browser.mjs browser-cli.mjs ./
+# playwright-core's pinned browsers.json selects Chromium 159.0.8154.6, revision 1255.
+RUN node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/*
+USER node
+CMD ["node", "--max-old-space-size=96", "browser-cli.mjs"]
+
+FROM browser-runtime AS browser-test
+COPY test/container/browser.test.mjs ./test/container/browser.test.mjs
+
 FROM runtime AS production

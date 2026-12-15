@@ -1,4 +1,7 @@
 services:
+  extractor-browser:
+    build:
+      target: browser-test
   extractor:
     build:
       target: test

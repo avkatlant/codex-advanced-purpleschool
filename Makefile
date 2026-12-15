@@ -42,7 +42,7 @@ ralph-logs:
 	exec tail -n 100 -f "$$log"
 
 build:
-	docker compose build
+	docker compose --profile browser build
 
 test:
 	sh scripts/test-link-processing.sh api

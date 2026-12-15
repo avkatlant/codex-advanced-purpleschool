@@ -491,3 +491,75 @@
   83 теста Ralph. Лог tmp/issue-25-followup-check.log. RALPH_AGENT не
   переопределялся; diff без ошибок пробелов. Внешнему раннеру остаётся
   подтвердить GET-контракт и прежний настоящий partial-retry сценарий.
+
+## Задача #26 — изолированный offline Chromium (2026-12-16)
+
+- Прочитаны локальный implement (контекст и TDD/проверки), backend/AGENTS,
+  README, PRD, фаза 3, Q2/Q5/Q9, код extractor/egress, fixtures, Compose,
+  скрипт накопленных проверок и этот журнал. Публичный HTTP API и UI не
+  меняются: отдельные API/пользовательские Playwright-сценарии не нужны.
+  Результат ограничен локальным DOM; очередь, внешние ресурсы и включение
+  браузера в пользовательскую обработку остаются следующими задачами.
+- В extractor закреплён playwright-core 1.65.2 с integrity в pnpm-lock.yaml.
+  Проверен browsers.json этого пакета: Chromium Headless Shell 159.0.8154.6,
+  revision 1255. Docker browser-runtime ставит именно этот бинарник через CLI
+  закреплённого пакета в Node 24 с прежним digest. Тестовая цель добавляет
+  только browser.test.mjs, исключений адресов в рабочем браузерном образе нет.
+- Добавлен extractor-browser в профиле browser того же Compose/Node-контура:
+  network_mode:none, UID 1000, read-only, cap_drop:ALL, no-new-privileges,
+  init, без портов/томов/credentials. Бюджеты браузера 512 МиБ/0.5 CPU/128 PID,
+  tmpfs /tmp 16 МиБ. Прежние extractor и egress сохраняют 256 МиБ/0.5 CPU/
+  64 PID и свою закрытую сеть. Это отдельный offline-процесс, потому что
+  fetch-internal допускает обращение к egress и не годится для полного
+  запрета соединений браузера. make build теперь включает профиль browser.
+- Seccomp-профиль взят из Playwright v1.65.2, источник и Apache-2.0 сохранены
+  в infra/chromium. Разрешены namespace syscalls по рекомендации Playwright;
+  для bookworm glibc дополнены clone3=ENOSYS (fallback к clone) и rseq.
+  Непривилегированные user namespaces должны быть разрешены хостом Docker.
+  SYS_ADMIN/privileged/unconfined и обхода sandbox нет.
+- browser.mjs создаёт новый Chromium с chromiumSandbox:true, непостоянный
+  контекст с serviceWorkers:block/acceptDownloads:false и временный HOME.
+  В окружение бинарника передаются только HOME/TMPDIR/PATH/LANG. HTML и DOM
+  ограничены 5 МиБ; setContent и ожидание непустого article/заданного селектора
+  входят в срок (10 секунд по умолчанию, максимум 30). AbortSignal, ошибка
+  и timeout закрывают процесс и чистят профиль, включая прерванный launch.
+  stdin-драйвер принимает один ограниченный JSON, обрабатывает сигналы,
+  возвращает raw DOM либо обобщённый browser_failed без исходника/логов.
+  Возвращаемый DOM требует прежнего извлечения/санитизации перед публикацией.
+- До реализации добавлены контейнерные критерии и ожидания скрипта PHASE>=3.
+  Исходный make check прошёл (100 тестов). Красный make check упал ровно
+  на трёх новых ожиданиях PHASE=3/4/99 и передаче сбоя браузера: нужного
+  запуска ещё не было. Лог tmp/issue-26-red-check.log. После реализации
+  make check прошёл: vet API/worker, web lint/typecheck, 101/101 тест Ralph
+  и скриптов. Логи tmp/issue-26-check.log, tmp/issue-26-final-check.log.
+  RALPH_AGENT=1 не переопределялся.
+- Контейнерные тесты проверяют отложенный текст именно внутри article,
+  cookie/localStorage/sessionStorage/history между вызовами, Service Workers,
+  активный sandbox по UID/NoNewPrivs/PID namespace и дополнительному фильтру
+  Seccomp_filters renderer (Seccomp=2 само по себе доказывает лишь Docker).
+  Отрицательный запуск с отключённым sandbox обязан отклоняться тем же
+  детектором. Проверяются live/zombie процессы и профили после успеха,
+  ошибок, timeout, AbortSignal и SIGTERM stdin-драйвера, а также raw TCP,
+  fetch/WebSocket без route к реальным IP служб, интернету и metadata.
+  route.fulfill применяется только для локального storage-фикстурного origin,
+  в проверке сети route отсутствует. Уточнение по установленному Playwright:
+  serviceWorkers:block заменяет register() на no-op с результатом undefined,
+  а не rejected Promise; тест проверяет именно фактическое поведение пакета.
+- PHASE>=3 сохраняет все фазы 1–2/S3, проверяет Docker budgets/security и
+  счётчик /browser-denied, включает источник после прежнего offline-reader
+  сценария и убирает только собственный Compose-проект, также при ошибке.
+  Найден и исправлен адрес API в прежней оркестрации: range по двум сетям
+  склеивал два IP. Теперь выбирается конкретный default IP; новый тест
+  дополнительно требует валидные числовые IP и проверяет также egress/loader.
+  README проекта/extractor и инструкция seccomp описывают команды и границы.
+- Следующей итерации/внешнему раннеру: реально выполнить
+  make test-link-processing PHASE=3 и make build. В этой итерации по запрету
+  пользователя Docker/БД/S3/Node runtime/Chromium/Playwright/build не запускались;
+  runtime red/green новых контейнерных тестов и совместимость sandbox с
+  конкретным ядром ещё не подтверждены. Отдельный визуальный осмотр не нужен.
+  .ralph, настройки раннера, Git/GitHub/коммиты/публикация не изменялись;
+  изменения остаются в рабочей копии. Проверки не отключались и assertions
+  прежних сценариев не ослаблялись.
+- Финальный make check после всех правок завершился exit=0: vet обоих
+  Go-модулей, lint/typecheck web, 101/101 тест. Лог перезаписан окончательным
+  результатом в tmp/issue-26-final-check.log. git diff --check без замечаний.
