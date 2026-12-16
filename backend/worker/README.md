@@ -18,7 +18,7 @@ Claim выбирает только актуальное `queued` задание
 
 ## API владельца
 
-- `GET /v1/materials/<uuid>` — `material` со статусом `processing`, `ready` или `error` и метаданные `copy` либо null. Карточка и copy содержат `quality: complete | partial`; служебные diagnostics клиенту не выдаются. API разрешает повтор при `error` или `ready` с качеством `partial`. Во время повтора `published_copy_id` и `published_attempt_no` указывают на прежнюю читаемую копию. При ошибке есть стабильный `error_code` без исходного ответа/стека.
+- `GET /v1/materials/<uuid>` — `material` со статусом `processing`, `ready` или `error` и метаданные `copy` либо null. Карточка и copy содержат `quality: complete | partial`; служебные diagnostics клиенту не выдаются. API разрешает повтор при `error` или `ready` с качеством `partial`. Во время повтора `published_copy_id` и `published_attempt_no` указывают на прежнюю читаемую копию. При ошибке есть стабильный `error_code` без исходного ответа/стека. Из ошибок extractor при отказе в доступе worker сохраняет только код `access_restricted` (вход или подписка) либо `challenge` (проверка человека). Неизвестный код заменяется на `processing_failed`.
 - `GET /v1/materials/<uuid>/content` — JSON метаданных копии с `html` и `html_sha256`. Корневой `attempt_no` относится к копии, поле `material` содержит карточку с последней попыткой. Читается только PostgreSQL, без запроса к оригиналу. Перед ответом API сверяет checksum сохранённых байтов.
 - Оба маршрута требуют сессию и возвращают `Cache-Control: no-store`; чужой, удалённый или некорректный ID — `404 not_found`, отсутствие копии — `409 not_ready`, отсутствие сессии — 401. Читатель `/materials/<id>` выводит заголовок как текст и показывает очищенный HTML без непроверенных вставок.
 

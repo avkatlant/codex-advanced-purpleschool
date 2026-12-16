@@ -26,7 +26,7 @@ func checkCopyReplacement(t *testing.T, api loginTestAPI, account loginAccount, 
 		AttemptNo int          `json:"attempt_no"`
 		Material  materialCard `json:"material"`
 	}
-	for _, mode := range []string{"complete", "partial", "fetch_failed", "timeout", "deleted"} {
+	for _, mode := range []string{"complete", "partial", "fetch_failed", "challenge", "access_restricted", "timeout", "deleted"} {
 		t.Run("replacement/"+mode, func(t *testing.T) {
 			wait := func(id string, attempt int, status string) {
 				t.Helper()
@@ -139,9 +139,14 @@ func checkCopyReplacement(t *testing.T, api loginTestAPI, account loginAccount, 
 			if mode == "partial" {
 				article = "/images-retry"
 			}
+			if mode == "challenge" {
+				article = "/challenge"
+			} else if mode == "access_restricted" {
+				article = "/subscription"
+			}
 			control(path, article, mode == "fetch_failed")
 			state := "succeeded"
-			if mode == "fetch_failed" || mode == "timeout" {
+			if mode == "fetch_failed" || mode == "timeout" || mode == "challenge" || mode == "access_restricted" {
 				state = "failed"
 			} else if mode == "deleted" {
 				state = "cancelled"
@@ -160,7 +165,7 @@ func checkCopyReplacement(t *testing.T, api loginTestAPI, account loginAccount, 
 				return
 			}
 			after, response := read(item.ID)
-			if mode == "fetch_failed" || mode == "timeout" {
+			if state == "failed" {
 				if after.ID != before.ID || after.HTML != before.HTML || after.Quality != "partial" || after.AttemptNo != 1 || after.Material.AttemptNo != 2 || after.Material.Status != "error" || after.Material.ErrorCode != mode {
 					t.Fatalf("failed retry changed published version: %+v", after)
 				}

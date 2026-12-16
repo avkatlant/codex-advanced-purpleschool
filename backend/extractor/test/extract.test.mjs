@@ -97,7 +97,7 @@ test("short Russian text succeeds and a missing title uses domain/path",async()=
   assert.equal(fallback.body.title,"source.test/no-title");
 });
 test("empty/non-article pages and unsupported structure never become complete articles",async()=>{
-  for(const path of ["/empty","/catalog","/login","/subscription","/challenge","/home","/publications"]) assert.deepEqual(await extract(input(path)),{status:422,body:{code:"article_not_found"}});
+  for(const path of ["/empty","/catalog","/home","/publications"]) assert.deepEqual(await extract(input(path)),{status:422,body:{code:"article_not_found"}});
   assert.equal((await extract(input("/image"))).body.quality,"partial");
 });
 test("invalid version, attempt, limits, and expired deadline fail before the source is fetched",async()=>{
@@ -211,4 +211,109 @@ test("images discarded by Readability cannot silently become a complete copy",as
   assert.match(result.body.html,/alt="Описание"/);
   assert.doesNotMatch(result.body.html,/Второстепенная|src="https?:/);
   assert.equal(fixture.hits.get('/images/removed.png')??0,before);
+});
+
+test("explicit access barriers return only a stable code or the readable fragment", async () => {
+  for (const [code, paths] of Object.entries({
+    access_restricted: [
+      "/password-reset", "/subscription-necessary",
+      "/login", "/signin", "/subscription", "/subscribe",
+      "/subscription-widget", "/subscribe-form", "/nested-subscription",
+      "/header-subscription", "/subscription-required",
+      "/password-help", "/paid-subscription-only",
+      "/subscription-followup", "/subscription-followup-ru",
+      "/monthly-subscription",
+      "/linked-login", "/linked-subscribe",
+    ],
+    challenge: [
+      "/robot-only", "/robot-widget",
+      "/challenge", "/challenge-widget", "/nested-challenge", "/verify",
+      "/verify-article", "/verify-wait", "/verify-label", "/robot",
+      "/header-verification", "/challenge-help",
+      "/direct-challenge", "/break-challenge",
+    ],
+  })) {
+    for (const path of paths)
+      assert.deepEqual(await extract(input(path)), {status: 422, body: {code}}, path);
+  }
+  const {body} = await extract(input("/fragment"));
+  assert.equal(body.quality, "partial");
+  assert.match(body.html, /Доступный фрагмент/);
+  assert.doesNotMatch(body.html, /Verify|PRIVATE|form/);
+  assert.equal((await extract(input("/ordinary"))).body.quality, "complete");
+});
+
+test("independent login and newsletter forms do not restrict a short article", async () => {
+  for (const path of ["/header-login", "/newsletter", "/newsletter-auth-topic"]) {
+    const {body} = await extract(input(path));
+    assert.equal(body.quality, "complete");
+    assert.deepEqual(body.diagnostics, []);
+    assert.match(body.html, /Короткая заметка/);
+    assert.doesNotMatch(body.html, /Войти|Newsletter|Subscribe|form/);
+  }
+});
+
+test("access topics in headings and robot references in prose are not barriers", async () => {
+  for (const [path, text] of [
+    ["/subscription-unnecessary", "Для продолжения чтения не необходима подписка."],
+    ["/subscription-necessary-question", "Для продолжения чтения необходима подписка?"],
+    ["/auth-topic", "Права доступа зависят от роли пользователя."],
+    ["/subscription-topic", "Журналы доставляют по почте."],
+    ["/robot-story", "Я не робот, мне тоже нужен отдых."],
+    ["/robot-word", "Я не робототехник."],
+    ["/challenge-story", "Короткая заметка о соревновании."],
+    ["/unrelated-aside", "Короткая заметка."],
+    ["/main-unrelated-aside", "Короткая заметка."],
+    ["/no-subscription", "Для чтения не требуется подписка."],
+    ["/no-subscription-needed", "Чтобы читать дальше, не нужна подписка."],
+    ["/subscription-question", "Почему для чтения требуется подписка?"],
+    ["/subscription-question-short", "Нужна подписка?"],
+    ["/event-subscription", "Для получения уведомлений требуется подписка на события."],
+    ["/event-subscription-short", "Нужна подписка на события браузера."],
+    ["/search-auth-topic", "Права доступа зависят от роли пользователя."],
+    ["/search-subscription-topic", "Журналы доставляют по почте."],
+  ]) {
+    const {status, body} = await extract(input(path));
+    assert.equal(status, 200, path);
+    assert.equal(body.quality, "complete");
+    assert.deepEqual(body.diagnostics, []);
+    assert.ok(body.html.includes(text));
+  }
+});
+
+test("access markers preserve independent prose without service messages", async () => {
+  for (const path of [
+    "/robot-fragment", "/password-reset-fragment", "/subscription-necessary-fragment",
+    "/body-wall", "/body-challenge", "/wrapped-challenge", "/wrapped-wall",
+    "/inline-login", "/inline-subscribe", "/text-login", "/text-subscribe",
+    "/aside-wall", "/aside-prompt", "/challenge-section",
+    "/main-aside-wall", "/main-aside-prompt", "/header-fragment",
+    "/password-fragment", "/paid-subscription",
+    "/challenge-help-fragment", "/text-challenge", "/text-verify",
+    "/mixed-challenge", "/mixed-subscription", "/monthly-fragment", "/yearly-fragment",
+    "/break-fragment", "/linked-login-fragment", "/linked-subscribe-fragment",
+  ]) {
+    const {status, body} = await extract(input(path));
+    assert.equal(status, 200, path);
+    assert.equal(body.quality, "partial", path);
+    assert.deepEqual(body.diagnostics, ["access_restricted"]);
+    assert.match(body.html, /Доступный фрагмент/);
+    if (path === "/text-subscribe" || path === "/text-verify")
+      assert.match(body.html, /<strong>Доступный фрагмент\.<\/strong>/);
+    if (path === "/header-fragment")
+      assert.match(body.html, /Ещё один раздел/);
+    assert.doesNotMatch(body.html, /Войти|Войдите|подождите|Verify|Subscribe|form|security check|оформите подписку|Choose your plan|password|платную подписку|Подтвердите|пройдите проверку/);
+    assert.doesNotMatch(body.html, /что вы|человек|подписку на|Уже есть подписка|Оформите/);
+    assert.doesNotMatch(body.html, /Я не робот|Забыли пароль|\/reset|необходима подписка/);
+    if (path.startsWith("/linked-"))
+      assert.doesNotMatch(body.html, /чтобы читать|to read more|href=/);
+  }
+});
+
+test("a question remains readable before a separate subscription prompt", async () => {
+  const {body} = await extract(input("/paid-subscription-question"));
+  assert.equal(body.quality, "partial");
+  assert.deepEqual(body.diagnostics, ["access_restricted"]);
+  assert.match(body.html, /Почему нужна платная подписка\?/);
+  assert.doesNotMatch(body.html, /Чтобы читать|оформите/);
 });
