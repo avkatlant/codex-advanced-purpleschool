@@ -36,7 +36,7 @@ for (const mode of ['failed', 'invalid', 'red']) {
     if (!error) assert.match(h.git('stash', 'list'), /ralph failed #1/);
     assert.deepEqual(h.state().closed, []);
     assert.equal(h.state().pr, undefined);
-    assert.equal(h.state().prompts.length, mode === 'red' ? 4 : 1);
+    assert.equal(h.state().prompts.length, mode === 'red' ? 6 : 1);
   });
 }
 

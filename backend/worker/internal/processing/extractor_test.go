@@ -113,3 +113,23 @@ func TestExtractorTransportFailureIsTechnical(t *testing.T) {
 		t.Fatalf("internal transport failure blamed on source: code=%s calls=%d", code, calls)
 	}
 }
+
+func TestExtractorAccessErrors(t *testing.T) {
+	for code, want := range map[string]string{
+		"access_restricted": "access_restricted",
+		"challenge":         "challenge",
+		"PRIVATE":           "processing_failed",
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(422)
+			json.NewEncoder(w).Encode(map[string]string{"code": code, "diagnostics": "PRIVATE"})
+		}))
+		worker := Worker{ExtractorURL: server.URL}
+		_, got := worker.extract(t.Context(), Job{Deadline: time.Now().Add(time.Minute)})
+		server.Close()
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+}

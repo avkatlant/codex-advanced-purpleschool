@@ -185,7 +185,8 @@ func TestProcessing(t *testing.T) {
 		{"bare-table-24", "complete"}, {"bare-table-25", "complete"},
 		{"images-normal", "complete"}, {"images-lazy", "complete"}, {"images-srcset", "complete"}, {"images-picture", "complete"}, {"images-combined", "complete"}, {"images-all", "complete"}, {"images-missing", "partial"},
 		{"images-div-normal", "complete"}, {"images-div-lazy", "complete"}, {"images-div-srcset", "complete"}, {"images-div-picture", "complete"}, {"images-div-combined", "complete"}, {"images-div-missing", "partial"}, {"images-div-loss", "partial"},
-		{"short", "complete"}, {"teaser", "partial"}, {"partial", "partial"}, {"loss", "partial"},
+		{"js-images-normal", "complete"}, {"js-images-lazy", "complete"}, {"js-images-srcset", "complete"}, {"js-images-picture", "complete"}, {"js-images-combined", "complete"}, {"js-images-formatted", "complete"}, {"js-images-loss", "partial"}, {"js-images-large", "partial"},
+		{"js-delayed", "complete"}, {"short", "complete"}, {"teaser", "partial"}, {"partial", "partial"}, {"loss", "partial"},
 	} {
 		t.Run(fixture.path, func(t *testing.T) {
 			item := saveContent(t, api, owner, "http://source.test/processing/"+fixture.path+"/"+account.ID)
@@ -201,6 +202,9 @@ func TestProcessing(t *testing.T) {
 			hash := sha256.Sum256([]byte(content.HTML))
 			if content.Quality != fixture.quality || content.SHA != hex.EncodeToString(hash[:]) || strings.Contains(string(response.body), "diagnostics") {
 				t.Fatal("invalid quality/checksum or leaked diagnostics")
+			}
+			if fixture.path == "js-delayed" && (!strings.Contains(content.HTML, "СТАБИЛЬНЫЙ_ФИНАЛ") || strings.Contains(content.HTML, "<script") || sourceCount(t, "/processing/js-delayed/"+account.ID) != 1) {
+				t.Fatal("dynamic text lost or document fetched again")
 			}
 			if strings.Contains(fixture.path, "table-") && (!strings.Contains(content.HTML, "<thead>") || !strings.Contains(content.HTML, "<td>9000</td><td>8000</td>") || strings.Contains(content.HTML, "ПОСТОРОННЯЯ_ТАБЛИЦА")) {
 				t.Fatal("table structure lost")
@@ -261,7 +265,7 @@ func TestProcessing(t *testing.T) {
 					t.Fatal("invalid quality accepted", mutation)
 				}
 			}
-			if strings.HasPrefix(fixture.path, "images-") {
+			if strings.HasPrefix(fixture.path, "images-") || strings.HasPrefix(fixture.path, "js-images-") {
 				if strings.Contains(content.HTML, "srcset") || strings.Contains(content.HTML, "data-src") || strings.Contains(content.HTML, `src="http`) || !strings.Contains(content.HTML, "Подпись иллюстрации") {
 					t.Fatal("unsafe or lost illustration")
 				}
@@ -270,7 +274,7 @@ func TestProcessing(t *testing.T) {
 				if fixture.path == "images-all" {
 					expected = 4
 				}
-				if fixture.path == "images-missing" || fixture.path == "images-div-missing" {
+				if fixture.path == "js-images-large" || fixture.path == "images-missing" || fixture.path == "images-div-missing" {
 					expected = 0
 				}
 				if len(sources) != expected {
@@ -288,6 +292,9 @@ func TestProcessing(t *testing.T) {
 					if len(image.body) != 512 || image.http.Header.Get("Content-Type") != "image/png" || image.http.Header.Get("X-Content-Type-Options") != "nosniff" {
 						t.Fatal("invalid image response")
 					}
+					if (fixture.path == "js-images-formatted" || fixture.path == "js-images-lazy" || fixture.path == "js-images-srcset" || fixture.path == "js-images-picture" || fixture.path == "js-images-combined") && image.body[511] != 3 {
+						t.Fatal("wrong image candidate saved", fixture.path)
+					}
 					if strings.Contains(string(image.body), "staging/") {
 						t.Fatal("internal key leaked")
 					}
@@ -297,18 +304,27 @@ func TestProcessing(t *testing.T) {
 			cachedHTML[item.ID] = string(response.body)
 		})
 	}
-	for _, fixture := range []string{"login", "subscription", "challenge", "home", "catalog", "publications"} {
+	for fixture, code := range map[string]string{
+		"login": "access_restricted", "subscription": "access_restricted", "challenge": "challenge",
+		"home": "article_not_found", "catalog": "article_not_found", "publications": "article_not_found",
+	} {
 		item := saveContent(t, api, owner, "http://source.test/processing/"+fixture+"/"+account.ID)
 		wait(item.ID, "failed")
 		contentGet(t, api, owner, "/v1/materials/"+item.ID+"/content").expectError(t, 409, "not_ready")
-		var detail struct {
-			Material struct {
-				Code string `json:"error_code"`
-			} `json:"material"`
-		}
+		var detail struct{ Material materialCard }
 		contentGet(t, api, owner, "/v1/materials/"+item.ID).decode(t, &detail)
-		if detail.Material.Code != "article_not_found" {
-			t.Fatal("wrong non-article failure", fixture)
+		if detail.Material.ErrorCode != code || detail.Material.Status != "error" || detail.Material.PublishedCopyID != "" {
+			t.Fatal("wrong non-article failure", fixture, detail.Material)
+		}
+		for _, response := range []loginResponse{
+			contentGet(t, api, owner, "/v1/materials"),
+			statusRequest(t, api, owner, `{"ids":["`+item.ID+`"]}`, api.baseURL, "application/json"),
+		} {
+			var cards struct{ Items []materialCard }
+			response.decode(t, &cards)
+			if len(cards.Items) == 0 || cards.Items[0] != detail.Material || strings.Contains(string(response.body), "diagnostics") {
+				t.Fatal("wrong public failure card", fixture)
+			}
 		}
 	}
 	// The second fetch stays open until the owner has read the first version.

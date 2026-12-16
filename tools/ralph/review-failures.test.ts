@@ -14,7 +14,7 @@ for (const invalid of [false, true]) {
       assert.equal(result.status, 0, result.stdout + result.stderr);
       assert.equal(h.state().reviewPrompts.length, 2);
       assert.equal(h.state().prompts.length, 1);
-      assert.equal(h.state().checks, 2);
+      assert.equal(h.state().checks, repeated ? 2 : 4);
       assert.deepEqual(h.state().closed, repeated ? [] : [1]);
       if (repeated) {
         assert.equal(h.git('branch', '--show-current'), 'ralph/phase-2');

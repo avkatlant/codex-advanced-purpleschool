@@ -1,4 +1,6 @@
 import http from "node:http";
+import { lstat, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import https from "node:https";
 import { isIP } from "node:net";
 import { checkServerIdentity } from "node:tls";
@@ -30,17 +32,21 @@ function imageType(bytes) {
   return "";
 }
 
-function byteLimit(maximum) {
+function byteLimit(maximum, budget, field) {
   let size = 0;
   return new Transform({
     transform(chunk, encoding, done) {
       size += chunk.length;
-      done(size > maximum ? new FetchError("html_too_large") : null, chunk);
+      try {
+        if (size > maximum) throw new FetchError("html_too_large");
+        budget?.consume(field, chunk.length);
+        done(null, chunk);
+      } catch (error) { done(error); }
     },
   });
 }
 
-function request(target, address, { signal, ca, port, kind }) {
+function request(target, address, { signal, ca, port, kind, origin }) {
   const hostname = target.hostname.replace(/^\[|\]$/g, "");
   return new Promise((resolve, reject) => {
     const transport = target.protocol === "https:" ? https : http;
@@ -58,7 +64,8 @@ function request(target, address, { signal, ca, port, kind }) {
           Accept:
             kind === "image"
               ? "image/png, image/jpeg, image/gif, image/webp"
-              : "text/html, application/xhtml+xml",
+              : kind === "browser" ? "*/*" : "text/html, application/xhtml+xml",
+          ...(origin ? { Origin: origin } : {}),
           "Accept-Encoding": "gzip, deflate, br",
           Connection: "close",
         },
@@ -76,15 +83,8 @@ function request(target, address, { signal, ca, port, kind }) {
   });
 }
 
-export function createGateway({
-  resolve = resolveAll,
-  allowed = isPublicAddress,
-  ca,
-  port,
-} = {}) {
-  return createService("/fetch", async ({ url, kind }, signal) => {
-    if (kind !== undefined && kind !== "image")
-      throw new FetchError("invalid_request");
+function fetchOperation({resolve = resolveAll, allowed = isPublicAddress, ca, port} = {}) {
+  return async ({url, kind, origin}, signal, budget) => {
     let target = parseTarget(url);
     for (let hop = 0; hop <= 5; hop++) {
       const hostname = target.hostname.replace(/^\[|\]$/g, "");
@@ -109,7 +109,13 @@ export function createGateway({
         ca,
         port,
         kind,
+        origin,
       });
+      const headers = {};
+      // Preserve origin/CORS semantics without forwarding cookies, auth or reporting endpoints.
+      for (const name of ["access-control-allow-origin", "access-control-expose-headers", "content-security-policy", "x-content-type-options", "x-frame-options"]) {
+        if (typeof response.headers[name] === "string") headers[name] = response.headers[name];
+      }
       if ([301, 302, 303, 307, 308].includes(response.statusCode)) {
         const location = response.headers.location;
         response.destroy();
@@ -117,6 +123,11 @@ export function createGateway({
         try {
           if (!location) throw new Error();
           target = parseTarget(new URL(location, target).href);
+          if (kind === "browser") return {
+            status: response.statusCode,
+            headers: {...headers, location: target.href},
+            body_base64: "",
+          };
         } catch {
           throw new FetchError("invalid_url");
         }
@@ -127,11 +138,14 @@ export function createGateway({
         throw new FetchError("upstream_error");
       }
       const contentType = response.headers["content-type"] ?? "";
+      headers["content-type"] = contentType;
       if (
         !(
           kind === "image"
             ? ["image/png", "image/jpeg", "image/gif", "image/webp"]
-            : ["text/html", "application/xhtml+xml"]
+            : kind === "browser"
+              ? ["text/html", "application/xhtml+xml", "text/javascript", "application/javascript", "application/json", "text/plain", "text/css", "image/png", "image/jpeg", "image/gif", "image/webp"]
+              : ["text/html", "application/xhtml+xml"]
         ).includes(contentType.split(";")[0].trim().toLowerCase())
       ) {
         response.destroy();
@@ -151,10 +165,10 @@ export function createGateway({
         throw new FetchError("unsupported_type");
       }
       const chunks = [];
-      const streams = [response, byteLimit(MAX_HTML)];
+      const streams = [response, byteLimit(MAX_HTML, budget, "wire_bytes")];
       if (decompress) streams.push(decompress());
       streams.push(
-        byteLimit(MAX_HTML),
+        byteLimit(MAX_HTML, budget, "decoded_bytes"),
         new Writable({
           write(chunk, _encoding, done) {
             chunks.push(chunk);
@@ -170,13 +184,92 @@ export function createGateway({
       )
         throw new FetchError("unsupported_type");
       return {
+        ...(kind === "browser" ? {status: response.statusCode, headers} : {headers}),
         final_url: target.href,
         content_type: contentType,
         body_base64: bytes.toString("base64"),
       };
     }
+  };
+}
+
+export function createGateway(options) {
+  const fetch = fetchOperation(options);
+  return createService("/fetch", (input, signal) => {
+    if (input.kind !== undefined && input.kind !== "image") throw new FetchError("invalid_request");
+    return fetch({...input, origin:undefined}, signal);
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+export function createBrowserGateway(options) {
+  const fetch = fetchOperation(options);
+  const sessions = new Map();
+  const maximum = {requests: 100, wire_bytes: 20 * 1024 * 1024, decoded_bytes: 20 * 1024 * 1024};
+  const close = (id) => {
+    const session = sessions.get(id);
+    if (!session) return;
+    sessions.delete(id);
+    clearTimeout(session.timer);
+    session.controller.abort(new FetchError("deadline_exceeded"));
+  };
+  const server = createService({
+    "/session": ({deadline, limits = {}}) => {
+      if (!limits || typeof limits !== "object" || Array.isArray(limits) || Object.keys(limits).some(key=>!Object.hasOwn(maximum,key))) throw new FetchError("invalid_request");
+      const remaining = {...maximum, ...limits};
+      for (const key of Object.keys(maximum)) {
+        if (!Number.isSafeInteger(remaining[key]) || remaining[key] < 1 || remaining[key] > maximum[key]) throw new FetchError("invalid_request");
+      }
+      if (sessions.size >= 2) throw new FetchError("busy");
+      const id = randomUUID();
+      const controller = new AbortController();
+      const expires = Math.min(Date.parse(deadline), Date.now() + 30000);
+      const timer = setTimeout(()=>close(id), Math.max(1,expires-Date.now()));
+      timer.unref();
+      sessions.set(id, {controller, timer, consume(key, bytes) {
+        remaining[key] -= bytes;
+        if (remaining[key] < 0) {
+          const error = new FetchError("browser_limit");
+          controller.abort(error);
+          throw error;
+        }
+      }});
+      return {session: id};
+    },
+    "/fetch": async (input, signal) => {
+      const session = sessions.get(input.session);
+      if (!session) throw new FetchError("invalid_request");
+      session.consume("requests", 1);
+      if (input.origin !== undefined && input.origin !== "null") {
+        const origin = parseTarget(input.origin);
+        if (origin.origin !== input.origin) throw new FetchError("invalid_request");
+      }
+      const combined = AbortSignal.any([signal, session.controller.signal]);
+      try {
+        combined.throwIfAborted();
+        return await fetch({...input, kind:"browser"}, combined, session);
+      } catch (error) {
+        if (session.controller.signal.aborted) throw session.controller.signal.reason;
+        throw error;
+      }
+    },
+    "/close": ({session}) => { close(session); return {}; },
+  });
+  server.once("close", ()=>{ for (const id of sessions.keys()) close(id); });
+  return server;
+}
+
+export async function listenBrowserGateway(options) {
+  const path = "/run/readlater/gateway.sock";
+  try {
+    if (!(await lstat(path)).isSocket()) throw new Error("invalid_socket");
+    await unlink(path);
+  } catch (error) { if (error.code !== "ENOENT") throw error; }
+  const server = createBrowserGateway(options);
+  server.listen(path);
+  return server;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   createGateway().listen(8081, "0.0.0.0");
+  await listenBrowserGateway();
+}

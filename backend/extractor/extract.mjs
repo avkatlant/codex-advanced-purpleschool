@@ -28,7 +28,7 @@ export function validateExtraction(input) {
       throw new FetchError("invalid_request");
 }
 
-export async function extract(input, loaded, signal, proxyOrigin) {
+export async function extract(input, loaded, signal, proxyOrigin, render) {
   signal.throwIfAborted();
   if (Buffer.byteLength(loaded.body_base64, "base64") > input.limits.html_bytes)
     throw new FetchError("html_too_large");
@@ -50,7 +50,24 @@ export async function extract(input, loaded, signal, proxyOrigin) {
         abort();
         return;
       }
-      worker.once("message", (message) => {
+      let rendered = false;
+      worker.on("message", async (message) => {
+        if (message.code === "dynamic_shell" && render && !rendered) {
+          rendered = true;
+          try {
+            const result = await render(loaded, input.deadline, signal);
+            signal.throwIfAborted();
+            if (Buffer.byteLength(result.dom) > input.limits.html_bytes)
+              throw new FetchError("html_too_large");
+            worker.postMessage({
+              body_base64: Buffer.from(result.dom).toString("base64"),
+              final_url: result.final_url,
+              content_type: "text/html; charset=utf-8",
+              rendered: true,
+            });
+          } catch (error) { reject(error); }
+          return;
+        }
         if (message.code)
           reject(
             new FetchError(

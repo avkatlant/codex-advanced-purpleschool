@@ -20,9 +20,15 @@ if (tool === 'go') {
   } else if (args[0] === 'issue' && args[1] === 'list') {
     output(state.staleIssues ? state.tasks : state.tasks.filter(task => !state.closed.includes(task.number)));
   } else if (args[0] === 'issue' && args[1] === 'view') {
-    output({ state: state.staleIssues ? 'OPEN' : 'CLOSED' });
+    const closed = state.closed.includes(Number(args[2])) && !state.staleIssues;
+    output({ state: closed ? 'CLOSED' : 'OPEN', comments: state.issueComments ?? [] });
   } else if (args[0] === 'issue' && args[1] === 'close') {
-    state.closed.push(Number(args[2]));
+    if (state.closeTimeout) {
+      state.closeTimeout = false;
+      state.issueComments = [{ body: args.at(-1) }];
+      process.stderr.write('net/http: TLS handshake timeout');
+      exit = 1;
+    } else state.closed.push(Number(args[2]));
   } else if (args[0] === 'issue' && args[1] === 'edit') {
     const name = args[args.indexOf('--add-label') + 1];
     if (!(state.labels ?? []).some(label => label.name === name)) throw new Error('label not found');
@@ -46,7 +52,7 @@ if (tool === 'go') {
   else state.checks++;
   for (let line = 0; line < (state.checkLines ?? 0); line++) process.stdout.write(`CHECK_LINE_${state.checks}_${line}\n`);
   if (process.env.RALPH_AGENT !== '0') throw new Error('External checks must reset RALPH_AGENT');
-  if (preflight ? state.preflightRed : state.mode === 'retry' && state.checks === 1 || state.mode === 'red' || state.checks <= (state.failChecks ?? 0)) {
+  if (preflight ? state.preflightRed : state.mode === 'retry' && state.checks === 1 || state.mode === 'red' || state.checks === state.failCheckAt || state.checks <= (state.failChecks ?? 0)) {
     process.stderr.write('EXTERNAL_CHECK_FAILURE\n'); exit = 1;
   }
 } else if (tool === 'codex') {

@@ -24,6 +24,15 @@ func sourceCount(t *testing.T, path string) int {
 	return stats[path]
 }
 
+func deadlineBudget(t *testing.T) time.Duration {
+	t.Helper()
+	budget, err := time.ParseDuration(os.Getenv("TEST_DEADLINE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return budget
+}
+
 func TestQueueDeadline(t *testing.T) {
 	if os.Getenv("QUEUE_DEADLINE_TESTS") != "1" {
 		t.Skip("full isolated suite with worker stopped required")
@@ -32,11 +41,10 @@ func TestQueueDeadline(t *testing.T) {
 	_, owner := materialSession(t, api)
 	path := "/processing/ok/queued-" + loginTestEmail()
 	card := saveContent(t, api, owner, "http://source.test"+path)
-	if card.DeadlineAt.Sub(card.CreatedAt) != 180*time.Second {
+	if card.DeadlineAt.Sub(card.CreatedAt) != deadlineBudget(t) {
 		t.Fatal("deadline must include queue time")
 	}
 	db := contentDB(t)
-	// No shortened clock: the API and periodic sweep must survive a real 180-second wait.
 	for time.Now().Before(card.DeadlineAt.Add(500 * time.Millisecond)) {
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -74,6 +82,7 @@ func TestProcessingErrors(t *testing.T) {
 	_, owner := materialSession(t, api)
 	for _, fixture := range []struct{ path, code string }{
 		{"fail", "upstream_error"}, {"drop", "fetch_failed"}, {"empty", "article_not_found"}, {"type", "unsupported_type"},
+		{"js-login", "access_restricted"}, {"js-subscription", "access_restricted"}, {"js-challenge", "challenge"},
 		{"big", "html_too_large"}, {"gzip-big", "html_too_large"}, {"lying-length", "fetch_failed"},
 	} {
 		t.Run(fixture.path, func(t *testing.T) {
@@ -106,9 +115,11 @@ func TestProcessingErrors(t *testing.T) {
 			}
 		})
 	}
-	// A real stalled source consumes the remaining common 180-second budget.
 	path := "/processing/slow/deadline-" + loginTestEmail()
 	card := saveContent(t, api, owner, "http://source.test"+path)
+	if card.DeadlineAt.Sub(card.CreatedAt) != deadlineBudget(t) {
+		t.Fatal("unexpected stalled source deadline")
+	}
 	for time.Now().Before(card.DeadlineAt.Add(time.Second)) {
 		time.Sleep(100 * time.Millisecond)
 	}

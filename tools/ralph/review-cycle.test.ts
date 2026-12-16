@@ -14,7 +14,10 @@ test('green checks lead to fresh review; blocking feedback resumes executor and 
   const result = h.run();
   assert.equal(result.status, 0, result.stdout + result.stderr);
   const state = h.state();
-  assert.equal(state.checks, 4);
+  assert.deepEqual(state.calls.filter((call: { tool: string }) => call.tool === 'make')
+    .map((call: { args: string[] }) => call.args.join(' ')), [
+    'check RALPH_AGENT=1', 'test-deadlines', 'check RALPH_AGENT=1', 'test-deadlines', 'check', 'test',
+  ]);
   const agents = state.calls.filter((call: { tool: string }) => call.tool === 'codex');
   assert.deepEqual(agents.map((call: { args: string[] }) => call.args.includes('read-only')), [false, true, false, true]);
   assert.deepEqual(agents[2].args.slice(-3), ['resume', 'thread-1-1', '-']);
@@ -44,20 +47,32 @@ test('green checks lead to fresh review; blocking feedback resumes executor and 
   assert.equal(h.git('status', '--porcelain'), '');
 });
 
-test('checks and review share the fix budget and cannot commit after exhaustion', () => {
+test('failed final checks return their log to the agent and require another approval', () => {
   const h = harness('done', 1, true);
-  writeFileSync(h.env.RALPH_TEST_STATE, JSON.stringify({ ...h.state(), failChecks: 2, reviews: [changes, changes, changes] }));
+  writeFileSync(h.env.RALPH_TEST_STATE, JSON.stringify({ ...h.state(), failCheckAt: 3 }));
   const result = h.run();
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.equal(h.state().prompts.length, 4);
-  assert.equal(h.state().reviewPrompts.length, 3);
-  assert.equal(h.state().checks, 8);
+  const state = h.state();
+  assert.match(state.prompts[1], /EXTERNAL_CHECK_FAILURE/);
+  assert.equal(state.reviewPrompts.length, 2);
+  assert.equal(state.checks, 8);
+  assert.deepEqual(state.closed, [1]);
+});
+
+test('checks and review share the fix budget and cannot commit after exhaustion', () => {
+  const h = harness('done', 1, true);
+  writeFileSync(h.env.RALPH_TEST_STATE, JSON.stringify({ ...h.state(), failChecks: 2, reviews: Array(5).fill(changes) }));
+  const result = h.run();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(h.state().prompts.length, 6);
+  assert.equal(h.state().reviewPrompts.length, 5);
+  assert.equal(h.state().checks, 12);
   assert.equal(h.git('branch', '--show-current'), 'ralph/phase-2');
   assert.equal(h.git('rev-parse', 'HEAD'), h.git('rev-parse', 'origin/ralph/phase-2'));
   assert.deepEqual(h.state().closed, []);
   assert.equal(h.state().pr, undefined);
   const comment = h.state().calls.filter((call: { args: string[] }) => call.args[1] === 'comment').at(-1);
-  assert.match(comment.args.at(-1), /исчерпаны 3.*Saves reliably.*save.ts:12/s);
+  assert.match(comment.args.at(-1), /исчерпан лимит возвратов на исправление \(5\).*Saves reliably.*save.ts:12/s);
 });
 
 test('formatting hook forces another check and review of its final contents', () => {
@@ -67,7 +82,7 @@ test('formatting hook forces another check and review of its final contents', ()
   const result = h.run();
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(h.state().reviewPrompts.length, 2);
-  assert.equal(h.state().checks, 4);
+  assert.equal(h.state().checks, 8);
   const runs = join(h.repo, '.ralph/runs');
   const run = join(runs, readdirSync(runs)[0]);
   assert.match(readFileSync(join(run, 'issue-1/review-2.diff'), 'utf8'), /hook-result.txt/);

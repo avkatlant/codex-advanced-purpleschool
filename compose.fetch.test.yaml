@@ -1,4 +1,7 @@
 services:
+  extractor-browser:
+    build:
+      target: browser-test
   extractor:
     build:
       target: test
@@ -24,6 +27,29 @@ services:
     tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid"]
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/stats').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 1s
+      timeout: 3s
+      retries: 20
+
+  network-audit:
+    profiles: [browser]
+    build:
+      context: ./backend/extractor
+      target: network-audit
+    network_mode: service:fetch-egress
+    environment:
+      AUDIT_API_IP: ${AUDIT_API_IP:-}
+      AUDIT_DB_IP: ${AUDIT_DB_IP:-}
+      AUDIT_SOURCE_IP: ${AUDIT_SOURCE_IP:-}
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, SETGID]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 32
+    tmpfs: ["/tmp:size=1m,mode=1777,noexec,nosuid"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/audit-ready"]
       interval: 1s
       timeout: 3s
       retries: 20

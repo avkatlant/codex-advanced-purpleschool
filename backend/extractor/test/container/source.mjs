@@ -19,6 +19,10 @@ const admin=http.createServer(async(req,res)=>{
     else held.end(articles[article]);
     res.end("released");return;
   }
+  if(req.method==="POST"&&url.pathname==="/start") {
+    await Promise.all([[fixture.plain,8080],[fixture.secure,8443]].map(([server,port])=>server.listening ? Promise.resolve() : new Promise(resolve=>server.listen(port,"0.0.0.0",resolve))));
+    res.end("started");return;
+  }
   if(req.method==="POST"&&url.pathname==="/stop") {await Promise.all([close(fixture.plain),close(fixture.secure)]);res.end("stopped");return;}
   res.writeHead(404).end();
 }).listen(8082,"0.0.0.0");

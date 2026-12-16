@@ -1,8 +1,9 @@
+import { recoverPublication } from './publication.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { codexArgs } from './agent.ts';
-import { formatCommand, log, type Context } from './exec.ts';
+import { AuthenticationError, NetworkError, formatCommand, log, type Context } from './exec.ts';
 import { assertClean, ensurePhaseBranch, ensurePhasePr } from './git.ts';
 import { writeReportSchema } from './report.ts';
 import { listTasks, nextTask, type Task } from './tasks.ts';
@@ -12,6 +13,12 @@ import { preflight } from './preflight.ts';
 import { collectUsage, renderSummary, stopReasons, type Summary } from './summary.ts';
 import { budgetStop, consecutiveFailures } from './run-state.ts';
 import { reviewArgs } from './review.ts';
+
+function reason(error: unknown): string {
+  if (error instanceof NetworkError) return 'network_error';
+  if (error instanceof AuthenticationError) return 'authentication_error';
+  return stopReasons.error;
+}
 
 function parseOptions() {
   const { values } = parseArgs({ options: {
@@ -30,22 +37,24 @@ function showPlan(task: Task | undefined, phase: string, config: Config, skipPre
   console.log(task ? `Выбрана задача #${task.number}: ${task.title}` : 'Нет подходящих задач');
   console.log(skipPreflight ? 'Preflight пропущен' : 'Preflight на чистой ветке фазы → preflight.log');
   if (!skipPreflight) for (const command of config.checks) console.log(formatCommand(command));
+  const beforeReview = config.review.enabled && config.beforeReview;
   const commands = task ? [
     ['git', 'fetch', 'origin'], ['git', 'switch', '-c', phase, 'origin/main'],
     ['git', 'push', '-u', 'origin', phase], ['git', 'switch', '-c', `issue-${task.number}`, phase],
     ['go', 'env', 'GOCACHE', 'GOMODCACHE'],
     codexArgs({ schema: '<schema>', report: '<report-1.json>', cache: ['<GOCACHE>', '<GOMODCACHE>'] }),
     codexArgs({ schema: '<schema>', report: '<report-N.json>', cache: ['<GOCACHE>', '<GOMODCACHE>'], threadId: '<thread_id>' }),
-    ['git', 'status', '--porcelain'], ...config.checks, ['git', 'add', '-A'],
+    ['git', 'status', '--porcelain'], ...(beforeReview || config.checks), ['git', 'add', '-A'],
     ...(config.review.enabled ? [
       ['git', 'diff', '--cached', '--no-color'], reviewArgs('<review.schema.json>', '<review-N.json>'),
     ] : []),
+    ...(beforeReview ? config.checks : []),
     ['git', 'commit', '-m', '<commit_message>'], ['git', 'switch', phase],
     ['git', 'merge', '--no-ff', `issue-${task.number}`], ['git', 'push', 'origin', phase],
     ['gh', 'issue', 'close', String(task.number), '--comment', '<summary>'],
   ] : [];
   console.log(`Условный план: ветки обновляются из origin через --ff-only; конфликты merge решает отдельный вызов Codex с внешними проверками; при красных проверках до ${config.maxFixAttempts} возвратов через resume и один fallback с нуля на задачу; blocked сохраняется в stash.`);
-  console.log(config.review.enabled ? 'Зелёные проверки → read-only ревью → approve → коммит; замечания расходуют общий maxFixAttempts.' : 'Ревью выключено.');
+  console.log(config.review.enabled ? 'Зелёные проверки → read-only ревью → approve → коммит после всех проверок; замечания расходуют общий maxFixAttempts.' : 'Ревью выключено.');
   for (const command of commands) console.log(formatCommand(command));
   console.log(`При остановке: summary.md → PR ${phase} → main (описание нового или комментарий существующего).`);
   console.log(`ralph-failed → stash и следующая задача; предохранитель ${config.maxConsecutiveFailures}; бюджеты: минуты ${config.maxMinutes ?? 'без лимита'}, токены ${config.maxTokens ?? 'без лимита'}.`);
@@ -74,6 +83,8 @@ async function main(): Promise<void> {
     writeReportSchema(join(run, 'report.schema.json'));
     const template = readFileSync(join(root, 'tools/ralph/ralph.md'), 'utf8');
     const fixTemplate = readFileSync(join(root, 'tools/ralph/ralph-fix.md'), 'utf8');
+    const recovered = await recoverPublication(context, phase);
+    if (recovered) state.outcomes.push(recovered);
     await ensurePhaseBranch(context, phase);
     prepared = true;
     if (!options['skip-preflight'] && !await preflight(context, config.checks, run)) {
@@ -96,16 +107,16 @@ async function main(): Promise<void> {
       if (reached) { state.reason = stopReasons[reached]; break; }
     }
   } catch (error) {
-    state.reason = stopReasons.error; state.error = String(error);
+    state.reason = reason(error); state.error = String(error);
     log(context, state.error); process.exitCode = 1;
   } finally {
     const path = join(run, 'summary.md');
     const save = () => { const body = renderSummary(state, collectUsage(run)); writeFileSync(path, body); return body; };
     try {
       const body = save();
-      if (prepared) await ensurePhasePr(context, phase, body);
+      if (prepared && !['network_error', 'authentication_error'].includes(state.reason)) await ensurePhasePr(context, phase, body);
     } catch (error) {
-      state.reason = stopReasons.error;
+      if (!state.error) state.reason = reason(error);
       state.error = [state.error, `Финализация: ${String(error)}`].filter(Boolean).join('\n');
       log(context, state.error); process.exitCode = 1; save();
     } finally { console.log(path); }

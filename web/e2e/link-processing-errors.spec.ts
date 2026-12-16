@@ -47,6 +47,8 @@ test("explains stable processing errors, keeps originals safe and supports keybo
     ["dom_too_large", "слишком сложная"],
     ["result_too_large", "слишком большая"],
     ["toString", "технического сбоя"],
+    ["access_restricted", "нужен вход или подписка"],
+    ["challenge", "подтвердить, что вы не робот"],
   ];
   const items = reasons.map(([code]) =>
     card(code, `https://example.com/${randomUUID()}?token=private#section`),
@@ -59,13 +61,15 @@ test("explains stable processing errors, keeps originals safe and supports keybo
   for (const [i, [, message]] of reasons.entries()) {
     const article = page.getByRole("article").nth(i);
     await expect(article).toContainText(message);
+    if (!["access_restricted", "challenge"].includes(items[i].error_code))
+      await expect(article).not.toContainText(/подписк|робот/);
     const original = article.getByRole("link", { name: "Открыть оригинал" });
     await expect(original).toHaveAttribute("href", items[i].original_url);
     await expect(original).toHaveAttribute("target", "_blank");
     await expect(original).toHaveAttribute("rel", "noopener noreferrer");
   }
   await expect(page.getByRole("main")).not.toContainText(
-    /PRIVATE|token=private|подписк|робот|challenge/,
+    /PRIVATE|token=private|access_restricted|challenge/,
   );
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({
@@ -199,5 +203,43 @@ test("@processing @errors real source failures show their reason once and retain
     expect(
       (await (await page.request.get(`${admin}/stats`)).json())[path],
     ).toBe(1);
+  }
+});
+
+test("@processing @errors access failures survive reload and manual retry in the same card", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await account(page);
+  await page
+    .context()
+    .route("http://source.test/**", (route) =>
+      route.fulfill({ body: "Original" }),
+    );
+  await page.goto("/");
+  for (const [kind, message] of [
+    ["login", "нужен вход или подписка"],
+    ["subscription", "нужен вход или подписка"],
+    ["challenge", "подтвердить, что вы не робот"],
+  ]) {
+    const url = `http://source.test/processing/${kind}/${randomUUID()}`;
+    await page.getByLabel("Ссылка на статью").fill(url);
+    await page.getByRole("button", { name: "Сохранить", exact: true }).click();
+    const first = page.getByRole("article").filter({ hasText: kind });
+    await expect(first).toContainText(message, { timeout: 15_000 });
+    const item = page.locator(`#${await first.getAttribute("id")}`);
+    await page.reload();
+    await expect(item).toContainText(message);
+    const opened = page.waitForEvent("popup");
+    await item.getByRole("link", { name: "Открыть оригинал" }).press("Enter");
+    const popup = await opened;
+    await expect(popup).toHaveURL(url);
+    await popup.close();
+    await item
+      .getByRole("button", { name: "Повторить", exact: true })
+      .press("Enter");
+    await expect(item).toContainText("Попытка №2");
+    await expect(item).toContainText(message, { timeout: 15_000 });
+    await expect(item.getByRole("heading").getByRole("link")).toHaveCount(0);
   }
 });

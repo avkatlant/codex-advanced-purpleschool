@@ -1,3 +1,5 @@
+import { ignoredContent, pendingText, removePendingText } from "./content.mjs";
+import { removeAccessPrompts } from "./access.mjs";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { Readability } from "@mozilla/readability";
 import createDOMPurify from "dompurify";
@@ -128,6 +130,12 @@ export function sanitizeHTML(dirty, imageURLs) {
   }
 }
 
+function hasProse(element) {
+  return [...element.querySelectorAll("p,pre,td")].some((node) =>
+    node.textContent.trim() && !pendingText.test(node.textContent.trim()),
+  );
+}
+
 export function extractHTML(loaded, limits, materialID, attemptNo) {
   const bytes = Buffer.from(loaded.body_base64, "base64");
   if (bytes.length > limits.html_bytes) throw new FetchError("html_too_large");
@@ -179,28 +187,23 @@ export function extractHTML(loaded, limits, materialID, attemptNo) {
         link.removeAttribute("href");
       }
     }
-    const accessSelector =
-      '.paywall,.subscription-wall,[data-paywall],#challenge,.captcha,[id*="captcha"],[class*="captcha"]';
-    const accessPattern =
-      /(?:для продолжения|чтобы (?:читать|продолжить)).{0,80}(?:подпис|войд)|(?:оформите|нужна) подписк|sign in to (?:read|continue)|subscribe to (?:read|continue)|verify you are human|подтвердите, что вы человек/iu;
-    const loginForm = !!document.querySelector('input[type="password"]');
-    const restricted =
-      loginForm ||
-      !!document.querySelector(accessSelector) ||
-      accessPattern.test(document.body.textContent);
-    for (const element of document.querySelectorAll(
-      'script,style,form,iframe,svg,math,object,embed,nav,aside,footer,#comments,.comments,[role="navigation"],[role="complementary"],.advertisement,.advert,.ads,[data-ad],base,' +
-        accessSelector,
-    ))
-      element.remove();
-    // Remove explicit access prompts, but keep the available article paragraphs.
-    for (const element of document.querySelectorAll("p,div,section")) {
-      if (
-        !element.querySelector("p,div,section") &&
-        accessPattern.test(element.textContent)
-      )
-        element.remove();
+    const scripted = !loaded.rendered && [...document.scripts].some((script) => {
+      const type = script.type.trim().toLowerCase();
+      if (type !== "module" && (script.hasAttribute("nomodule") ||
+          !["", "text/javascript", "application/javascript"].includes(type))) return false;
+      return !!(script.getAttribute("src") ?? script.textContent).trim();
+    });
+    // jsdom can move a leading noscript paragraph into body, even on the Chromium snapshot.
+    if ((scripted || loaded.rendered) && document.head?.querySelector("noscript")) {
+      const notice = document.body?.firstElementChild;
+      if (notice?.matches("p") &&
+          /^(?:включите|(?:please )?enable) javascript[.!]?$/iu.test(notice.textContent.trim()))
+        notice.remove();
     }
+    for (const element of document.querySelectorAll(ignoredContent))
+      element.remove();
+    if (!document.body) throw new FetchError("article_not_found");
+    const restriction = removeAccessPrompts(document);
     const articles = [...document.querySelectorAll("article")].filter(
       (node) => !node.parentElement.closest("article"),
     );
@@ -220,23 +223,46 @@ export function extractHTML(loaded, limits, materialID, attemptNo) {
       /^(главная(?: страница)?|каталог(?: товаров)?|публикации|список публикаций|новости|home|catalog|publications|latest posts)$/iu.test(
         pageHeading,
       );
-    const hasBody = [...candidate.querySelectorAll("p,pre,td")].some((node) =>
-      node.textContent.trim(),
-    );
+    const loading = pendingText;
+    const prose = candidate.cloneNode(true);
+    if (candidate === document.body) {
+      for (const header of prose.querySelectorAll('header')) header.remove();
+    }
+    removePendingText(prose, pendingText);
+    const hasBody = hasProse(prose);
     if (
-      !text ||
       nonArticleHeading ||
       articles.length > 1 ||
-      (restricted &&
-        (!hasBody ||
-          (articles.length === 0 &&
-            !candidate.querySelector("h2,pre,table")))) ||
-      (!hasBody &&
-        /^(войти|вход|login|sign in|подписка|оформите подписку|проверка)$/iu.test(
-          pageHeading,
-        )) ||
       (links.length >= 5 && linkedText / Math.max(1, text.length) > 0.6)
     )
+      throw new FetchError("article_not_found");
+    if (
+      restriction &&
+      (!hasBody ||
+        (candidate === document.body && !candidate.querySelector("h2,pre,table")))
+    )
+      throw new FetchError(restriction);
+    const shell = document.querySelector('article') ?? main ?? document.querySelector(
+      '[aria-busy="true"],#root,#app,#__next',
+    );
+    const shellCopy = shell?.cloneNode(true);
+    for (const heading of shellCopy?.querySelectorAll('h1,h2,h3,h4,h5,h6') ?? []) heading.remove();
+    if (shellCopy) removePendingText(shellCopy, pendingText);
+    const shellText = shellCopy?.textContent.trim() ?? "";
+    if (candidate === document.body) {
+      for (const heading of prose.querySelectorAll('h1,h2,h3,h4,h5,h6')) heading.remove();
+      for (const node of prose.querySelectorAll('#root,#app,#__next,[aria-busy]'))
+        if (!node.textContent.trim() || loading.test(node.textContent.trim())) node.remove();
+    }
+    const standaloneText = candidate === document.body ? prose.textContent.trim() : "";
+    if (
+      scripted && shell && !restriction &&
+      (!standaloneText || loading.test(standaloneText)) &&
+      (!hasBody || loading.test(text)) &&
+      (!shellText || loading.test(shellText))
+    )
+      throw new FetchError("dynamic_shell");
+    if (!text || (!hasBody && /^проверка$/iu.test(pageHeading)))
       throw new FetchError("article_not_found");
     const sources = [];
     for (const [index, img] of [
@@ -270,7 +296,7 @@ export function extractHTML(loaded, limits, materialID, attemptNo) {
       /^(анонс|teaser)$/iu.test(pageHeading)
     )
       diagnostics.push("teaser");
-    if (restricted) diagnostics.push("access_restricted");
+    if (restriction) diagnostics.push("access_restricted");
     const mediaLoss = !!candidate.querySelector("video,audio");
     for (const media of candidate.querySelectorAll("video,audio"))
       media.remove();

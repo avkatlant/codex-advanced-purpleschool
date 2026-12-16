@@ -1,9 +1,37 @@
 services:
+  extractor-browser:
+    build:
+      context: ./backend/extractor
+      target: browser-runtime
+    network_mode: none
+    volumes: ["browser-gateway:/run/readlater:ro", "browser-render:/run/browser"]
+    depends_on:
+      fetch-egress:
+        condition: service_healthy
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./infra/chromium/seccomp.json
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 128
+    tmpfs: ["/tmp:size=16m,mode=1777,noexec,nosuid"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "const h=require('node:http');const r=h.get({socketPath:'/run/browser/render.sock',path:'/healthz'},s=>process.exit(s.statusCode===200?0:1));r.on('error',()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
   extractor:
+    volumes: ["browser-render:/run/browser:ro"]
     build: ./backend/extractor
     command: ["node", "--max-old-space-size=96", "loader.mjs"]
     networks: [fetch-internal]
     depends_on:
+      extractor-browser:
+        condition: service_healthy
       fetch-egress:
         condition: service_healthy
     read_only: true
@@ -23,6 +51,7 @@ services:
     build: ./backend/extractor
     command: ["node", "--max-old-space-size=96", "gateway.mjs"]
     networks: [fetch-internal, fetch-outbound]
+    volumes: ["browser-gateway:/run/readlater"]
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -39,3 +68,7 @@ networks:
   fetch-internal:
     internal: true
   fetch-outbound: {}
+
+volumes:
+  browser-render:
+  browser-gateway:
