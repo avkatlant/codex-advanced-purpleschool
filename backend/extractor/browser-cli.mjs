@@ -1,4 +1,4 @@
-import { renderDOM } from "./browser.mjs";
+import { renderDOM, renderURL } from "./browser.mjs";
 
 const controller = new AbortController();
 function cancel() {
@@ -18,8 +18,10 @@ try {
   }
   const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("invalid_request");
-  const dom = await renderDOM(input.html, { readySelector: input.ready_selector, signal: controller.signal });
-  process.stdout.write(JSON.stringify({ dom }) + "\n");
+  if (input.url !== undefined && input.html !== undefined) throw new Error("invalid_request");
+  const options = { readySelector: input.ready_selector, signal: controller.signal };
+  const result = input.url !== undefined ? await renderURL(input.url, options) : {dom:await renderDOM(input.html, options)};
+  process.stdout.write(JSON.stringify(result) + "\n");
 } catch {
   // Upstream HTML, browser logs and filesystem details must not reach the caller.
   process.stderr.write("browser_failed\n");

@@ -5,6 +5,10 @@ services:
       context: ./backend/extractor
       target: browser-runtime
     network_mode: none
+    volumes: ["browser-gateway:/run/readlater:ro"]
+    depends_on:
+      fetch-egress:
+        condition: service_healthy
     stdin_open: true
     init: true
     read_only: true
@@ -41,6 +45,7 @@ services:
     build: ./backend/extractor
     command: ["node", "--max-old-space-size=96", "gateway.mjs"]
     networks: [fetch-internal, fetch-outbound]
+    volumes: ["browser-gateway:/run/readlater"]
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -57,3 +62,6 @@ networks:
   fetch-internal:
     internal: true
   fetch-outbound: {}
+
+volumes:
+  browser-gateway:

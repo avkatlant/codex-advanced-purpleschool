@@ -34,6 +34,72 @@ export async function source() {
     if (url.pathname === "/cert") { res.end(cert); return; }
     hits.set(url.pathname, (hits.get(url.pathname) ?? 0) + 1);
     res.setHeader("Content-Type", "text/html; charset=utf-8");
+    if (url.pathname === "/browser/article") {
+      res.end(`<article></article><script src="/redirect?to=/browser/script.js"></script>`); return;
+    }
+    if (url.pathname === "/browser/denied") {
+      const targets = JSON.parse(url.searchParams.get("targets"));
+      res.end(`<article></article><script>
+        const targets = ${JSON.stringify(targets)};
+        for (const target of targets) {
+          const frame = document.createElement('iframe'); frame.src = target; document.body.append(frame);
+          const script = document.createElement('script'); script.src = target; document.body.append(script);
+          const image = new Image(); image.src = target;
+        }
+        Promise.allSettled(targets.map(url=>fetch(url))).then(()=>{
+          const socket = new WebSocket('ws://source.test/browser-denied');
+          socket.onerror = socket.onclose = ()=>{document.querySelector('article').id='done'; document.querySelector('article').textContent='Denied';};
+        });
+      </script>`); return;
+    }
+    if (url.pathname === "/browser/cors") {
+      res.end(`<article></article><iframe src="https://alias.test/browser/frame"></iframe><script>
+        let data, frame = false;
+        function finish() { if (data && frame) { document.querySelector('article').textContent = data; document.querySelector('article').id='done'; } }
+        addEventListener('message', event=>{ if(event.origin==='https://alias.test' && event.data==='frame') {frame=true; finish();} });
+        Promise.all([
+          fetch('https://alias.test/browser/data').then(r=>r.json()).then(d=>[d.host,d.sni,d.origin,d.cookie,d.authorization].join('|')),
+          fetch('https://alias.test/browser/private-data').then(()=> 'cors-bypassed',()=> 'cors-denied')
+        ]).then(parts=>{data=parts.join('|');finish();});
+      </script>`); return;
+    }
+    if (url.pathname === "/browser/cors-redirect") {
+      if (url.searchParams.get('allow') === '1') {
+        res.setHeader('Access-Control-Allow-Origin', 'https://source.test');
+        res.setHeader('Access-Control-Expose-Headers', 'X-Article');
+      }
+      res.setHeader('Set-Cookie', 'redirect=private');
+      res.writeHead(302, {Location:'/browser/data'}).end(); return;
+    }
+    if (url.pathname === "/browser/cors-redirect-page") {
+      res.end(`<article></article><script>
+        Promise.all([
+          fetch('https://alias.test/browser/cors-redirect?allow=1').then(async response=>{
+            const data=await response.json();
+            return [response.url,data.host,data.sni,data.origin,data.cookie,data.authorization].join('|');
+          }),
+          fetch('https://alias.test/browser/cors-redirect?allow=0').then(()=> 'cors-bypassed',()=> 'cors-denied')
+        ]).then(parts=>{document.querySelector('article').textContent=parts.join('|');});
+      </script>`); return;
+    }
+    if (url.pathname === "/browser/frame") {
+      res.end(`<script>fetch('/browser/data').then(r=>r.json()).then(()=>parent.postMessage('frame','https://source.test'));</script>`); return;
+    }
+    if (url.pathname === "/browser/private-data") {
+      res.setHeader("Content-Type", "application/json"); res.end('{"private":"not-readable-cross-origin"}'); return;
+    }
+    if (url.pathname === "/browser/script.js") {
+      res.setHeader("Content-Type", "application/javascript");
+      res.end(`fetch('/redirect?to=/browser/data').then(async response=>({data:await response.json(),url:response.url})).then(({data,url})=>{
+        document.querySelector('article').textContent = data.text + '|' + location.origin + '|' + location.pathname + '|' + new URL(url).pathname;
+      });`); return;
+    }
+    if (url.pathname === "/browser/data") {
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Access-Control-Allow-Origin", "https://source.test");
+      res.setHeader("Set-Cookie", "upstream=private");
+      res.end(JSON.stringify({text: "Текст из данных", host: req.headers.host, sni: req.socket.servername ?? "", origin: req.headers.origin ?? "", cookie: req.headers.cookie ?? "", authorization: req.headers.authorization ?? ""})); return;
+    }
     if (url.pathname.startsWith("/images/")) {
       if (url.pathname.includes('missing')) { res.writeHead(404).end(); return; }
       if (url.pathname.includes('redirect')) { res.writeHead(302,{Location:url.searchParams.get('to') ?? '/images/ok.png'}).end(); return; }
@@ -81,7 +147,7 @@ export async function source() {
   }
   const directory = mkdtempSync(join(tmpdir(), "readlater-tls-"));
   try {
-    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=source.test", "-addext", "subjectAltName=DNS:source.test", "-keyout", join(directory, "key.pem"), "-out", join(directory, "cert.pem")], { stdio: "ignore" });
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=source.test", "-addext", "subjectAltName=DNS:source.test,DNS:alias.test", "-keyout", join(directory, "key.pem"), "-out", join(directory, "cert.pem")], { stdio: "ignore" });
     cert = readFileSync(join(directory, "cert.pem"));
     const plain = http.createServer(handler);
     const secure = https.createServer({ key: readFileSync(join(directory, "key.pem")), cert }, handler);
