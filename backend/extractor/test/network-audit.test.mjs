@@ -8,6 +8,7 @@ test('network audit counts actual destination ports and refuses missing targets 
   for (const destination of ['10.0.0.2.8080','10.0.0.3.5432','169.254.169.254.80','100.100.100.200.443','10.1.0.2.8080']) {
     countPacket(`IP 10.1.0.3.50000 > ${destination}: Flags [S], seq 1, win 64240, length 0`,targets,counts);
   }
+  countPacket('',targets,counts);
   assert.deepEqual(counts,{api:1,database:1,metadata:2,source:1});
   assert.throws(()=>assertAudit({...counts,dropped:0}));
   assert.throws(()=>auditTargets({}));

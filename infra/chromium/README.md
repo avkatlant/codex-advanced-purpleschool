@@ -8,8 +8,14 @@ namespaces, как в [рекомендациях Playwright](https://playwright
 
 Два дополнения для glibc в Debian bookworm: `clone3` возвращает ENOSYS (38),
 чтобы pthread использовал разрешённый `clone`; `rseq` разрешён для restartable
-sequences. Остальные правила upstream сохранены. Эти изменения не отключают
-ни контейнерный seccomp, ни дополнительный фильтр renderer Chromium.
+sequences.
+
+Для Chromium 159 разрешён системный вызов `chroot` без условия о наличии
+`CAP_SYS_CHROOT` у контейнера. При `cap_drop: ALL` Docker исключал это правило
+ещё до создания пользовательского пространства имён, и запуск zygote падал на
+`sys_chroot("/proc/self/fdinfo/")`. Проверку прав выполняет ядро. Контейнер
+остаётся без capabilities. Тест проверяет отдельное пространство PID и
+дополнительный seccomp-фильтр renderer.
 
 Профиль применяется только к `extractor-browser`; исходные extractor и
 fetch-egress сохраняют стандартный Docker seccomp. Не добавлять SYS_ADMIN,

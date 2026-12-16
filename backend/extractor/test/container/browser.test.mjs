@@ -5,6 +5,7 @@ import http from "node:http";
 import { connect, isIP } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
+import { channel } from "node:diagnostics_channel";
 import { chromium } from "playwright-core";
 import { renderDOM, renderURL, withBrowserPage } from "../../browser.mjs";
 
@@ -35,6 +36,86 @@ async function assertNoChrome() {
   assert.deepEqual(await chromeProcesses(), []);
 }
 
+test("parallel browser calls queue, overflow, expire and cancel without launching; blocked JS releases the slot", {timeout:45000}, async (t) => {
+  const began = Date.now();
+  const cgroup = async name => (await readFile(`/sys/fs/cgroup/${name}`, "utf8")).trim();
+  const usage = async () => Number((await cgroup("cpu.stat")).match(/^usage_usec (\d+)$/m)[1]);
+  const cpuBefore = await usage();
+  let peakMemory = 0, peakPids = 0, peakChromiumProcesses = 0;
+  let samplingError;
+  let sampling = Promise.resolve();
+  const sample = async () => {
+    peakMemory = Math.max(peakMemory, Number(await cgroup("memory.current")));
+    peakPids = Math.max(peakPids, Number(await cgroup("pids.current")));
+    peakChromiumProcesses = Math.max(peakChromiumProcesses, (await chromeProcesses()).length);
+  };
+  const sampler = setInterval(() => {
+    sampling = sampling.then(sample).catch(error => { samplingError = error; });
+  }, 25);
+  const stages = channel("readlater.processing");
+  const events = [];
+  const record = event => events.push(event);
+  stages.subscribe(record);
+  const controller = new AbortController();
+  let started;
+  const ready = new Promise(resolve => { started = resolve; });
+  const first = withBrowserPage(async page => {
+    await page.setContent("<article>occupied</article>");
+    started();
+    await page.evaluate(() => { while (true) {} });
+  }, {signal:controller.signal, timeout:10000}).catch(error => error);
+  const waitFor = async predicate => {
+    for (let i = 0; i < 200 && !predicate(); i++) await delay(10);
+    assert.ok(predicate(), "expected browser queue state");
+  };
+  try {
+    await Promise.race([ready, first.then(error => { throw error; })]);
+    const occupied = (await chromeProcesses()).map(item => item.pid).sort();
+    const queued = renderDOM("<article>must not launch</article>", {deadline:new Date(Date.now()+250).toISOString()});
+    const expired = assert.rejects(queued, /deadline_exceeded/);
+    await waitFor(() => events.some(event => event.contour === "browser" && event.stage === "waiting"));
+    const before = Date.now();
+    await assert.rejects(renderDOM("<article>overflow</article>"), error => error.code === "busy");
+    assert.ok(Date.now()-before < 500, "overflow must fail immediately");
+    await expired;
+    const queueMilliseconds = Date.now()-before;
+    assert.deepEqual((await chromeProcesses()).map(item => item.pid).sort(), occupied);
+    const waiter = new AbortController();
+    events.length = 0;
+    const cancelled = assert.rejects(renderDOM("<article>cancelled</article>", {signal:waiter.signal}), /cancelled/);
+    await waitFor(() => events.some(event => event.contour === "browser" && event.stage === "waiting"));
+    waiter.abort(new Error("cancelled"));
+    await cancelled;
+    assert.deepEqual((await chromeProcesses()).map(item => item.pid).sort(), occupied);
+    const next = renderDOM(delayed("next succeeds"));
+    controller.abort(new Error("active cancelled"));
+    assert.match((await first).message, /active cancelled/);
+    assert.match(await next, /next succeeds/);
+    await assertNoChrome();
+    await assert.rejects(renderDOM("<script>while(true){}</script>", {timeout:1500}), /browser_timeout/);
+    await assertNoChrome();
+    assert.match(await renderDOM("<article>after timeout</article>"), /after timeout/);
+    await assertNoChrome();
+    assert.equal(Math.max(...events.filter(e => e.contour === "browser").map(e => e.active)), 1);
+    clearInterval(sampler);
+    await sampling;
+    await sample();
+    if (samplingError) throw samplingError;
+    t.diagnostic(JSON.stringify({fixture:"queue-blocked-js",node:process.version,arch:process.arch,
+      elapsed_ms:Date.now()-began,expired_queue_ms:queueMilliseconds,cpu_usec:(await usage())-cpuBefore,peak_memory_bytes:peakMemory,
+      peak_pids:peakPids,peak_chromium_processes:peakChromiumProcesses,slots:1,queue:1,cpu_max:await cgroup("cpu.max")}));
+    assert.ok(peakMemory > 0 && peakMemory <= 512*1024*1024);
+    assert.ok(peakPids > 0 && peakPids <= 128);
+    assert.ok(peakChromiumProcesses > 0);
+  } finally {
+    clearInterval(sampler);
+    await sampling;
+    controller.abort(new Error("test cleanup"));
+    await first;
+    stages.unsubscribe(record);
+  }
+});
+
 async function assertSandbox() {
   const processes = await chromeProcesses();
   const renderer = processes.find(({ command }) => command.includes("--type=renderer"));
@@ -56,7 +137,7 @@ test("delayed DOM, real sandbox and a fresh browser for each invocation", async 
   await assertNoChrome();
   await withBrowserPage(async (page, context) => {
     assert.equal(context.browser().version(), "159.0.8154.6");
-    await context.route(fixture, (route) => route.fulfill({ contentType: "text/html", body: delayed("Второй текст") }));
+    await context.route(fixture, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: delayed("Второй текст") }));
     await page.goto(fixture);
     await page.locator("article:not(:empty)").waitFor();
     assert.equal(await page.locator("article").textContent(), "Второй текст");
@@ -74,7 +155,7 @@ test("delayed DOM, real sandbox and a fresh browser for each invocation", async 
   await assertNoChrome();
   await withBrowserPage(async (page, context) => {
     assert.deepEqual(await context.cookies(), []);
-    await context.route(fixture, (route) => route.fulfill({ contentType: "text/html", body: delayed("Новый текст") }));
+    await context.route(fixture, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: delayed("Новый текст") }));
     await page.goto(fixture);
     await page.locator("article:not(:empty)").waitFor();
     assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length, history.state]), [0, 0, null]);

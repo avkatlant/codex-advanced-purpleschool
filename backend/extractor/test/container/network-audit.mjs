@@ -18,6 +18,7 @@ export function auditTargets(env) {
 }
 
 export function countPacket(line, targets, counts) {
+  if (line === '') return; // tcpdump prints a trailing blank line on SIGINT.
   const destination = /> (\d+\.\d+\.\d+\.\d+)\.(\d+):/.exec(line);
   assert.ok(destination,'unrecognized capture output');
   const target = targets.find(([,host,port])=>host===destination[1] && port===Number(destination[2]));

@@ -1,6 +1,8 @@
 import { before, after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { channel } from "node:diagnostics_channel";
+import { setTimeout as delay } from "node:timers/promises";
 import { createLoader } from "../loader.mjs";
 import { createGateway } from "../gateway.mjs";
 import { source, closeSource, close, listen } from "./fixtures.mjs";
@@ -20,6 +22,52 @@ async function extract(body, options={}) {
   const res=await fetch(endpoint+"/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),...options});
   return {status:res.status,body:await res.json()};
 }
+test("extract admission reaches the bounded queue; expired and disconnected waiters never fetch", async () => {
+  const stages = channel("readlater.processing");
+  const events = [];
+  const record = event => events.push(event);
+  stages.subscribe(record);
+  const active = new AbortController();
+  const waiting = new AbortController();
+  const waitFor = async predicate => {
+    for (let i = 0; i < 200 && !predicate(); i++) await delay(10);
+    assert.ok(predicate(), "expected processing stage");
+  };
+  const first = extract(input("/slow"), {signal:active.signal}).catch(error => error);
+  let second, successor;
+  try {
+    await waitFor(() => fixture.hits.get("/slow") > 0);
+    const hits = fixture.hits.get("/short") ?? 0;
+    const expired = extract({...input("/short"), deadline:new Date(Date.now()+300).toISOString()});
+    await waitFor(() => events.some(event => event.contour === "extract" && event.stage === "waiting"));
+    const started = Date.now();
+    assert.deepEqual(await extract(input("/short")), {status:429, body:{code:"busy"}});
+    assert.ok(Date.now()-started < 1000);
+    assert.deepEqual(await expired, {status:408, body:{code:"deadline_exceeded"}});
+    events.length = 0;
+    second = extract(input("/short"), {signal:waiting.signal}).catch(error => error);
+    await waitFor(() => events.some(event => event.contour === "extract" && event.stage === "waiting"));
+    waiting.abort();
+    await second;
+    await waitFor(() => events.some(event => event.contour === "extract" && event.waiting === 0));
+    assert.equal(fixture.hits.get("/short") ?? 0, hits);
+    events.length = 0;
+    successor = extract(input("/short")).catch(error => error);
+    await waitFor(() => events.some(event => event.contour === "extract" && event.stage === "waiting"));
+    active.abort();
+    await first;
+    assert.equal((await successor).status, 200);
+    await waitFor(() => events.some(event => event.contour === "extract" && event.active === 0));
+    assert.equal(fixture.hits.get("/short"), hits+1);
+    assert.ok(events.some(event => event.stage === "loading"));
+    assert.ok(events.some(event => event.stage === "extracting"));
+    for (const event of events) assert.deepEqual(Object.keys(event).sort(), ["active","contour","stage","waiting"]);
+  } finally {
+    active.abort(); waiting.abort();
+    await Promise.all([first,second,successor]);
+    stages.unsubscribe(record);
+  }
+});
 test("versioned extract binds the result to the attempt and fetches exactly once without running resources",async()=>{
   const hits=fixture.hits.get("/article")??0;
   const result=await extract(input());
