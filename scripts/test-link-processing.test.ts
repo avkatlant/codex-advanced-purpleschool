@@ -77,6 +77,13 @@ for (const phase of ['1', '2', '3', '4', '99']) {
     assert.equal(calls.some(args => args.includes('s3-tests')), phase !== '1');
     assert.equal(calls.filter(args => args.includes('test/container/s3-isolation.test.mjs')).length, phase === '1' ? 0 : 2);
     assert.equal(calls.filter(args => args.includes('test/container/browser.test.mjs')).length, Number(phase) >= 3 ? 1 : 0);
+    if (Number(phase) >= 3) {
+      const browser = calls.findIndex(args => args.includes('extractor-browser') && args.includes('up'));
+      assert.deepEqual(calls.slice(browser - 4, browser).map(args => args.slice(-2)), [
+        ['restart', 'fetch-source'], ['--wait', 'fetch-source'],
+        ['restart', 'fetch-egress'], ['--wait', 'fetch-egress'],
+      ]);
+    }
     assert.equal(calls.filter(args => args.includes('test/container/network-audit.mjs') && args.includes('assert')).length, Number(phase) >= 3 ? 1 : 0);
     assert.equal(calls.some(args => args.includes('up') && args.includes('--wait') && args.includes('network-audit')),Number(phase) >= 3);
   });

@@ -22,11 +22,11 @@ FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4f
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /opt/browser
 COPY --from=dependencies /app/node_modules ./node_modules
-COPY package.json browser.mjs browser-cli.mjs browser-network.mjs policy.mjs service.mjs ./
 # playwright-core's pinned browsers.json selects Chromium 159.0.8154.6, revision 1255.
 RUN node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/*
 RUN mkdir -p /run/readlater && chown node:node /run/readlater
+COPY package.json browser.mjs browser-cli.mjs browser-network.mjs policy.mjs service.mjs slots.mjs ./
 USER node
 CMD ["node", "--max-old-space-size=96", "browser-cli.mjs"]
 

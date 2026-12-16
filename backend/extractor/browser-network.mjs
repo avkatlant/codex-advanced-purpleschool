@@ -92,7 +92,12 @@ export async function connectBrowserGateway(page, context, {signal, deadline, li
   const closeSession = () => call('/close',{session,deadline:new Date(Date.now()+1000).toISOString()},AbortSignal.timeout(1000)).catch(()=>{});
   const abort = () => { void closeSession(); };
   combined.addEventListener('abort',abort,{once:true});
-  const root = await context.newCDPSession(page);
+  const root = await context.newCDPSession(page).catch(async error => {
+    controller.abort(error);
+    combined.removeEventListener('abort',abort);
+    await closeSession();
+    throw error;
+  });
   const fail = error => {
     if (!combined.aborted) { failed = error; controller.abort(error); }
   };
@@ -128,6 +133,7 @@ export async function connectBrowserGateway(page, context, {signal, deadline, li
     combined.throwIfAborted();
   } catch (error) {
     controller.abort(error);
+    combined.removeEventListener('abort',abort);
     await closeSession();
     targets.dispose();
     await root.detach().catch(()=>{});

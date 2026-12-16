@@ -1,4 +1,5 @@
 import http from "node:http";
+import { finished } from "node:stream/promises";
 import { FetchError } from "./policy.mjs";
 
 export const MAX_HTML = 5 * 1024 * 1024;
@@ -33,7 +34,7 @@ export async function readBytes(stream, limit) {
   return Buffer.concat(chunks, size);
 }
 
-export function createService(path, operation) {
+export function createService(path, operation, {maxActive = 2} = {}) {
   const routes = typeof path === "string" ? { [path]: operation } : path;
   let active = 0;
   const server = http.createServer(
@@ -49,7 +50,7 @@ export function createService(path, operation) {
         res.writeHead(404).end("{}");
         return;
       }
-      if (active >= 2) {
+      if (active >= maxActive) {
         res.writeHead(429).end('{"code":"busy"}');
         return;
       }
@@ -61,6 +62,7 @@ export function createService(path, operation) {
       res.on("close", disconnect);
       const bodyTimer = setTimeout(() => req.destroy(), 5000);
       let signal;
+      let complete;
       try {
         let input;
         try {
@@ -84,19 +86,28 @@ export function createService(path, operation) {
         const result = await routes[req.url](
           { ...input, deadline: new Date(expires).toISOString() },
           signal,
+          cleanup => { complete = cleanup; },
         );
         signal.throwIfAborted();
-        res.end(JSON.stringify(result));
+        const abortResponse = () => res.destroy();
+        signal.addEventListener("abort", abortResponse, {once:true});
+        try {
+          const sent = finished(res, {cleanup:true});
+          res.end(JSON.stringify(result));
+          await sent;
+        } finally { signal.removeEventListener("abort", abortResponse); }
       } catch (error) {
         const code = signal?.aborted
           ? "deadline_exceeded"
           : error instanceof FetchError && statuses[error.code]
             ? error.code
             : "fetch_failed";
-        res.writeHead(statuses[code]).end(JSON.stringify({ code }));
+        if (!res.headersSent && !res.destroyed)
+          res.writeHead(statuses[code]).end(JSON.stringify({ code }));
       } finally {
         clearTimeout(bodyTimer);
         active--;
+        complete?.();
         res.removeListener("close", disconnect);
       }
     },

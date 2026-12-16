@@ -708,12 +708,8 @@
 			],
 			"action": "SCMP_ACT_ALLOW",
 			"args": [],
-			"comment": "",
-			"includes": {
-				"caps": [
-					"CAP_SYS_CHROOT"
-				]
-			},
+			"comment": "Chromium chroots inside its new user namespace with all container capabilities dropped",
+			"includes": {},
 			"excludes": {}
 		},
 		{

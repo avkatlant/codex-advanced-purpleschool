@@ -19,7 +19,7 @@ try {
   const input = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("invalid_request");
   if (input.url !== undefined && input.html !== undefined) throw new Error("invalid_request");
-  const options = { readySelector: input.ready_selector, signal: controller.signal };
+  const options = { readySelector: input.ready_selector, deadline: input.deadline, signal: controller.signal };
   const result = input.url !== undefined ? await renderURL(input.url, options) : {dom:await renderDOM(input.html, options)};
   process.stdout.write(JSON.stringify(result) + "\n");
 } catch {

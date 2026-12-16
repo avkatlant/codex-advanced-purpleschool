@@ -128,6 +128,9 @@ else
     # The accumulated offline-reader scenario stopped both source listeners.
     compose restart fetch-source
     compose up --wait fetch-source
+    # The fixture generates a new TLS certificate on each start. The gateway pins it at startup.
+    compose restart fetch-egress
+    compose up --wait fetch-egress
     compose --profile browser up --build -d extractor-browser
     browser_id=$(compose --profile browser ps -q extractor-browser)
     test "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$browser_id")" = none
