@@ -136,3 +136,20 @@ articles["/subscription-necessary"] = '<main><p>Для продолжения ч
 articles["/subscription-necessary-fragment"] = articles["/subscription-necessary"].replace("<main>", "<main><p>Доступный фрагмент.</p>");
 articles["/subscription-unnecessary"] = '<main><p>Для продолжения чтения не необходима подписка.</p></main>';
 articles["/subscription-necessary-question"] = '<main><p>Для продолжения чтения необходима подписка?</p></main>';
+
+// JS corpus uses the same article bodies and image transport as phase 2.
+export const javascriptArticles = {};
+for (const kind of ['normal', 'retry', 'lazy', 'srcset', 'picture', 'combined']) {
+  javascriptArticles['js-images-'+kind] = articles['/images-'+kind];
+}
+// Distinct trailing PNG bytes make choosing a placeholder or small candidate observable.
+for (const kind of ['lazy', 'srcset', 'picture', 'combined']) {
+  javascriptArticles['js-images-'+kind] = javascriptArticles['js-images-'+kind].replace(/(placeholder|small|ok)\.png/g, (_, name) => name+'.png?variant='+({placeholder:1,small:2,ok:3}[name]));
+}
+const illustrated = articles['/images-normal'].replace('</article>', '<h2>Раздел JS</h2><pre><code>const dynamic = 31;</code></pre><table><caption>Данные JS</caption><tr><th>Ключ</th><td>Значение JS</td></tr></table></article>');
+javascriptArticles['js-images-formatted'] = illustrated.replace('/images/ok.png', 'illustration.png?variant=3').replace('<h2>', '<script>PRIVATE_ACTIVE</script><h2 onclick="alert(1)" style="color:red">');
+javascriptArticles['js-images-loss'] = illustrated.replace('</article>', '<video src="/forbidden-resource"></video></article>');
+javascriptArticles['js-images-large'] = illustrated.replace('/images/ok.png', '/images/gzip.png?size=5242881');
+javascriptArticles['js-images-count'] = illustrated.replace('<img src="/images/ok.png" alt="Описание">', '<img src="/images/ok.png" alt="Описание">'.repeat(101));
+javascriptArticles['js-images-total'] = illustrated.replace('<img src="/images/ok.png" alt="Описание">', '<img src="/images/ok.png?size=5242880" alt="Описание">'.repeat(5));
+for (const kind of Object.keys(javascriptArticles)) articles['/'+kind] = '<title>Загрузка</title><main id="root" aria-busy="true"></main><script src="/illustrations.js?kind='+kind+'"></script>';
