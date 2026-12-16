@@ -17,6 +17,8 @@ export const statuses = {
   redirect_limit: 502,
   unsupported_type: 502,
   article_not_found: 422,
+  access_restricted: 422,
+  challenge: 422,
   unsupported_structure: 422,
   dom_too_large: 413,
   result_too_large: 413,

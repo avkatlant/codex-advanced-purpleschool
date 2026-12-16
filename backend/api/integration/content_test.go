@@ -297,18 +297,27 @@ func TestProcessing(t *testing.T) {
 			cachedHTML[item.ID] = string(response.body)
 		})
 	}
-	for _, fixture := range []string{"login", "subscription", "challenge", "home", "catalog", "publications"} {
+	for fixture, code := range map[string]string{
+		"login": "access_restricted", "subscription": "access_restricted", "challenge": "challenge",
+		"home": "article_not_found", "catalog": "article_not_found", "publications": "article_not_found",
+	} {
 		item := saveContent(t, api, owner, "http://source.test/processing/"+fixture+"/"+account.ID)
 		wait(item.ID, "failed")
 		contentGet(t, api, owner, "/v1/materials/"+item.ID+"/content").expectError(t, 409, "not_ready")
-		var detail struct {
-			Material struct {
-				Code string `json:"error_code"`
-			} `json:"material"`
-		}
+		var detail struct{ Material materialCard }
 		contentGet(t, api, owner, "/v1/materials/"+item.ID).decode(t, &detail)
-		if detail.Material.Code != "article_not_found" {
-			t.Fatal("wrong non-article failure", fixture)
+		if detail.Material.ErrorCode != code || detail.Material.Status != "error" || detail.Material.PublishedCopyID != "" {
+			t.Fatal("wrong non-article failure", fixture, detail.Material)
+		}
+		for _, response := range []loginResponse{
+			contentGet(t, api, owner, "/v1/materials"),
+			statusRequest(t, api, owner, `{"ids":["`+item.ID+`"]}`, api.baseURL, "application/json"),
+		} {
+			var cards struct{ Items []materialCard }
+			response.decode(t, &cards)
+			if len(cards.Items) == 0 || cards.Items[0] != detail.Material || strings.Contains(string(response.body), "diagnostics") {
+				t.Fatal("wrong public failure card", fixture)
+			}
 		}
 	}
 	// The second fetch stays open until the owner has read the first version.

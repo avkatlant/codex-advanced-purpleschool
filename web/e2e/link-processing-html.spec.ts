@@ -197,13 +197,13 @@ test("@processing @errors formatted HTML, partial warnings and non-articles acro
       });
     }
   }
-  for (const kind of [
-    "login",
-    "subscription",
-    "challenge",
-    "home",
-    "catalog",
-    "publications",
+  for (const [kind, code, message] of [
+    ["login", "access_restricted", "нужен вход или подписка"],
+    ["subscription", "access_restricted", "нужен вход или подписка"],
+    ["challenge", "challenge", "подтвердить, что вы не робот"],
+    ["home", "article_not_found", "Не удалось найти статью."],
+    ["catalog", "article_not_found", "Не удалось найти статью."],
+    ["publications", "article_not_found", "Не удалось найти статью."],
   ]) {
     const response = await page.request.post("/api/materials", {
       headers: { Origin: origin },
@@ -222,10 +222,10 @@ test("@processing @errors formatted HTML, partial warnings and non-articles acro
             ).json()
           ).items[0].error_code,
       )
-      .toBe("article_not_found");
+      .toBe(code);
     await page.goto("/");
     await expect(page.locator(`#material-${material.id}`)).toContainText(
-      "Не удалось найти статью.",
+      message,
     );
     expect(
       (

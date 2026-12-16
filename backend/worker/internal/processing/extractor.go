@@ -79,7 +79,7 @@ func (w *Worker) extract(ctx context.Context, job Job) (Result, string) {
 		switch failure.Code {
 		case "deadline_exceeded":
 			return result, "timeout"
-		case "blocked_address", "dns_failed", "fetch_failed", "upstream_error", "redirect_limit", "unsupported_type", "html_too_large", "article_not_found", "unsupported_structure", "dom_too_large", "result_too_large":
+		case "blocked_address", "dns_failed", "fetch_failed", "upstream_error", "redirect_limit", "unsupported_type", "html_too_large", "article_not_found", "access_restricted", "challenge", "unsupported_structure", "dom_too_large", "result_too_large":
 			return result, failure.Code
 		default:
 			return result, "processing_failed"
