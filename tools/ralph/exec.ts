@@ -1,3 +1,4 @@
+import timers from 'node:timers/promises';
 import { spawn } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 
@@ -46,8 +47,49 @@ export async function runCommand(context: Context, command: Command, options: Op
   });
 }
 
-export async function mustRun(context: Context, command: Command): Promise<string> {
-  const result = await runCommand(context, command);
-  if (result.code !== 0) throw new Error(`${formatCommand(command)}: ${result.stderr || result.stdout}`);
-  return result.stdout.trim();
+export class NetworkError extends Error {
+  retryAfterMs = 0;
+}
+export class AuthenticationError extends Error {}
+
+export async function retryNetwork<T>(context: Context, operation: (retry: boolean) => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation(attempt > 0);
+    } catch (error) {
+      if (!(error instanceof NetworkError) || attempt >= 5) throw error;
+      const delay = Math.max(error.retryAfterMs, 5000 * 2 ** attempt) + Math.floor(Math.random() * 1000);
+      log(context, `network_error: ${error.message.trim()} — повтор ${attempt + 1}/5 через ${delay} мс`);
+      await timers.setTimeout(delay);
+    }
+  }
+}
+
+export async function mustRun(context: Context, command: Command, options: Options & { once?: boolean } = {}): Promise<string> {
+  const [tool, action, verb] = command;
+  const read = tool === 'git' ? ['fetch', 'ls-remote'].includes(action)
+    : tool === 'gh' && ['list', 'view'].includes(verb);
+  const execute = async () => {
+    const result = await runCommand(context, command, options);
+    if (result.code === 0) return result.stdout.trim();
+    const detail = result.stderr || result.stdout;
+    const message = `${formatCommand(command)}: ${detail}`;
+    if (tool === 'gh' || read || (tool === 'git' && action === 'push')) {
+      if (/permission denied \(publickey|authentication failed|bad credentials|HTTP 401/i.test(detail)) {
+        throw new AuthenticationError(message);
+      }
+      const retryAfter = /retry-after:\s*(\d+)/i.exec(detail);
+      if (retryAfter && /(?:HTTP (?:429|403)|rate limit)/i.test(detail) && Number(retryAfter[1]) <= 2147482) {
+        const error = new NetworkError(message);
+        error.retryAfterMs = Number(retryAfter[1]) * 1000;
+        throw error;
+      }
+      if (!/non-fast-forward|\[rejected\]|host key verification failed|repository not found/i.test(detail)
+        && /handshake timeout|connection (closed by|reset|timed out)|operation timed out|i\/o timeout|temporary failure in name resolution|could not resolve (host|hostname)|unexpected EOF|HTTP(?:\/\S+)? 50[234]\b|error connecting to api\.github\.com/i.test(detail)) {
+        throw new NetworkError(message);
+      }
+    }
+    throw new Error(message);
+  };
+  return read && !options.once ? retryNetwork(context, execute) : execute();
 }

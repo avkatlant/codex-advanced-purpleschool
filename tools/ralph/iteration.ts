@@ -1,10 +1,11 @@
+import { publish } from './publication.ts';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderFixPrompt, renderPrompt, resumeAgent, runAgent } from './agent.ts';
 import { runChecks, tailCheckLog } from './checks.ts';
-import { log, type Context } from './exec.ts';
-import { commitIssue, mergeAndPush, parkBlockedChanges, parkFailedChanges, diffHash, startIssueBranch } from './git.ts';
-import { blockTask, closeTask, commentTask, markFailed, type Task } from './tasks.ts';
+import { AuthenticationError, NetworkError, log, type Context } from './exec.ts';
+import { commitIssue, mergeIssue, parkBlockedChanges, parkFailedChanges, diffHash, startIssueBranch } from './git.ts';
+import { blockTask, commentTask, markFailed, type Task } from './tasks.ts';
 import { resolveMergeConflicts } from './conflicts.ts';
 import { ReviewFailed, reviewFeedback, runReview, type ReviewReport } from './review.ts';
 import { noProgress } from './run-state.ts';
@@ -64,9 +65,8 @@ export async function runIteration(context: Context, task: Task, phase: string, 
           }
         }
         if (approved && await commitIssue(context, task.number, report.commit_message, checkLog)) {
-          await mergeAndPush(context, phase, task.number, resolveConflicts);
-          await closeTask(context, task, report.summary + (config.review.enabled ? '\n\nзамечания ревью — выше' : ''));
-          const outcome: Outcome = { number: task.number, status: 'done', reason: report.summary };
+          await mergeIssue(context, phase, task.number, resolveConflicts);
+          const outcome = await publish(context, phase, task.number, report.summary + (config.review.enabled ? '\n\nзамечания ревью — выше' : ''));
           state.outcomes.push(outcome);
           return outcome;
         }
@@ -94,7 +94,10 @@ export async function runIteration(context: Context, task: Task, phase: string, 
     }
   } catch (error) {
     if (error instanceof ReviewFailed) return failed(`двойное падение ревьюера: ${error.message}`);
-    await commentTask(context, task.number, `Ralph остановлен: ${String(error)}`);
+    if (!(error instanceof NetworkError || error instanceof AuthenticationError)) {
+      try { await commentTask(context, task.number, `Ralph остановлен: ${String(error)}`); }
+      catch (failure) { log(context, `Ошибка комментария: ${String(failure)}`); }
+    }
     throw error;
   }
 }

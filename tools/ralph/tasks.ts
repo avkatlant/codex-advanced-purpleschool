@@ -1,4 +1,4 @@
-import { log, mustRun, type Context } from './exec.ts';
+import { log, mustRun, retryNetwork, type Context } from './exec.ts';
 import type { Outcome } from './summary.ts';
 
 export type Task = { number: number; title: string; body: string; labels: { name: string }[] };
@@ -52,8 +52,23 @@ export async function nextTask(context: Context, tasks: Task[], outcomes: readon
   });
 }
 
+function hasComment(comments: { body: string }[], body: string): boolean {
+  return comments.some(comment => comment.body.replaceAll('\r\n', '\n').trim() === body.trim());
+}
+
+export async function postComment(context: Context, kind: 'issue' | 'pr', id: string, body: string, stdin = false): Promise<void> {
+  await retryNetwork(context, async retry => {
+    if (retry) {
+      const current = JSON.parse(await mustRun(context, ['gh', kind, 'view', id, '--json', 'comments'], { once: true }));
+      if (hasComment(current.comments, body)) return;
+    }
+    const args = stdin ? ['--body-file', '-'] : ['--body', body];
+    await mustRun(context, ['gh', kind, 'comment', id, ...args], stdin ? { input: body } : {});
+  });
+}
+
 export async function commentTask(context: Context, number: number, summary: string): Promise<void> {
-  await mustRun(context, ['gh', 'issue', 'comment', String(number), '--body', summary]);
+  await postComment(context, 'issue', String(number), summary);
 }
 
 export async function blockTask(context: Context, task: Task, summary: string): Promise<void> {
@@ -65,8 +80,18 @@ export async function blockTask(context: Context, task: Task, summary: string): 
   await commentTask(context, task.number, summary);
 }
 
-export async function closeTask(context: Context, task: Task, summary: string): Promise<void> {
-  await mustRun(context, ['gh', 'issue', 'close', String(task.number), '--comment', summary]);
+export async function closeTask(context: Context, number: number, summary: string, recovering: boolean): Promise<void> {
+  const id = String(number);
+  await retryNetwork(context, async retry => {
+    let comment = true;
+    if (retry || recovering) {
+      const current = JSON.parse(await mustRun(context, ['gh', 'issue', 'view', id, '--json', 'state,comments'], { once: true }));
+      if (current.state === 'CLOSED') return;
+      if (current.state !== 'OPEN') throw new Error(`Unknown state of #${number}`);
+      comment = !hasComment(current.comments, summary);
+    }
+    await mustRun(context, ['gh', 'issue', 'close', id, ...(comment ? ['--comment', summary] : [])]);
+  });
 }
 
 export async function markFailed(context: Context, task: Task, reason: string, details: string, sha?: string): Promise<void> {

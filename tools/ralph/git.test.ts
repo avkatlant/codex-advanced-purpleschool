@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { mergeAndPush, startIssueBranch } from './git.ts';
+import { mergeIssue, pushPhase, startIssueBranch } from './git.ts';
 import { harness } from './fixtures/harness.ts';
 
 for (const remoteOnly of [false, true]) {
@@ -79,12 +79,13 @@ test('conflicts merging into the phase are resolved before push', async () => {
   h.git('add', '.'); h.git('commit', '-m', 'Phase work');
   const phase = h.git('rev-parse', 'HEAD');
   let calls = 0;
-  await mergeAndPush({ cwd: h.repo }, 'ralph/phase-2', 1, async () => {
+  await mergeIssue({ cwd: h.repo }, 'ralph/phase-2', 1, async () => {
     calls++;
     assert.equal(h.git('rev-parse', 'MERGE_HEAD'), issue);
     writeFileSync(join(h.repo, 'conflict.txt'), 'both versions');
     h.git('add', '.'); h.git('commit', '--no-edit');
   });
+  await pushPhase({ cwd: h.repo }, 'ralph/phase-2', h.git('rev-parse', 'HEAD'));
   assert.equal(calls, 1);
   h.git('merge-base', '--is-ancestor', issue, 'HEAD');
   h.git('merge-base', '--is-ancestor', phase, 'HEAD');

@@ -1,8 +1,9 @@
+import { recoverPublication } from './publication.ts';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { codexArgs } from './agent.ts';
-import { formatCommand, log, type Context } from './exec.ts';
+import { AuthenticationError, NetworkError, formatCommand, log, type Context } from './exec.ts';
 import { assertClean, ensurePhaseBranch, ensurePhasePr } from './git.ts';
 import { writeReportSchema } from './report.ts';
 import { listTasks, nextTask, type Task } from './tasks.ts';
@@ -12,6 +13,12 @@ import { preflight } from './preflight.ts';
 import { collectUsage, renderSummary, stopReasons, type Summary } from './summary.ts';
 import { budgetStop, consecutiveFailures } from './run-state.ts';
 import { reviewArgs } from './review.ts';
+
+function reason(error: unknown): string {
+  if (error instanceof NetworkError) return 'network_error';
+  if (error instanceof AuthenticationError) return 'authentication_error';
+  return stopReasons.error;
+}
 
 function parseOptions() {
   const { values } = parseArgs({ options: {
@@ -76,6 +83,8 @@ async function main(): Promise<void> {
     writeReportSchema(join(run, 'report.schema.json'));
     const template = readFileSync(join(root, 'tools/ralph/ralph.md'), 'utf8');
     const fixTemplate = readFileSync(join(root, 'tools/ralph/ralph-fix.md'), 'utf8');
+    const recovered = await recoverPublication(context, phase);
+    if (recovered) state.outcomes.push(recovered);
     await ensurePhaseBranch(context, phase);
     prepared = true;
     if (!options['skip-preflight'] && !await preflight(context, config.checks, run)) {
@@ -98,16 +107,16 @@ async function main(): Promise<void> {
       if (reached) { state.reason = stopReasons[reached]; break; }
     }
   } catch (error) {
-    state.reason = stopReasons.error; state.error = String(error);
+    state.reason = reason(error); state.error = String(error);
     log(context, state.error); process.exitCode = 1;
   } finally {
     const path = join(run, 'summary.md');
     const save = () => { const body = renderSummary(state, collectUsage(run)); writeFileSync(path, body); return body; };
     try {
       const body = save();
-      if (prepared) await ensurePhasePr(context, phase, body);
+      if (prepared && !['network_error', 'authentication_error'].includes(state.reason)) await ensurePhasePr(context, phase, body);
     } catch (error) {
-      state.reason = stopReasons.error;
+      if (!state.error) state.reason = reason(error);
       state.error = [state.error, `Финализация: ${String(error)}`].filter(Boolean).join('\n');
       log(context, state.error); process.exitCode = 1; save();
     } finally { console.log(path); }

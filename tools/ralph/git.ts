@@ -1,7 +1,8 @@
+import { postComment } from './tasks.ts';
 import { createHash } from 'node:crypto';
 import { readFileSync, lstatSync, readlinkSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { log, mustRun, runCommand, type Command, type Context } from './exec.ts';
+import { log, mustRun, retryNetwork, runCommand, type Command, type Context } from './exec.ts';
 
 type ResolveConflicts = () => Promise<void>;
 
@@ -38,7 +39,7 @@ export async function ensurePhaseBranch(context: Context, branch: string): Promi
     await mustRun(context, ['git', 'switch', branch]);
     if (remote) await mustRun(context, ['git', 'merge', '--ff-only', `origin/${branch}`]);
   }
-  if (!remote) await mustRun(context, ['git', 'push', '-u', 'origin', branch]);
+  if (!remote) await pushPhase(context, branch, await mustRun(context, ['git', 'rev-parse', 'HEAD']), false, true);
 }
 
 export async function startIssueBranch(context: Context, phase: string, number: number, resolveConflicts: ResolveConflicts): Promise<void> {
@@ -80,11 +81,22 @@ export async function commitIssue(context: Context, number: number, message: str
   return true;
 }
 
-export async function mergeAndPush(context: Context, phase: string, number: number, resolveConflicts: ResolveConflicts): Promise<void> {
+export async function mergeIssue(context: Context, phase: string, number: number, resolveConflicts: ResolveConflicts): Promise<void> {
   await assertClean(context);
   await mustRun(context, ['git', 'switch', phase]);
   await merge(context, ['git', 'merge', '--no-ff', `issue-${number}`, '-m', `Merge issue-${number} into ${phase}`], resolveConflicts);
-  await mustRun(context, ['git', 'push', 'origin', phase]);
+}
+
+export async function pushPhase(context: Context, phase: string, sha: string, recovering = false, upstream = false): Promise<void> {
+  await retryNetwork(context, async retry => {
+    if (recovering || retry) {
+      const remote = await mustRun(context, ['git', 'ls-remote', 'origin', `refs/heads/${phase}`], { once: true });
+      if (remote.split('\t')[0] === sha) return;
+      if (!remote && recovering) throw new Error(`Missing remote branch: ${phase}`);
+    }
+    if (await mustRun(context, ['git', 'rev-parse', phase]) !== sha) throw new Error(`Branch changed: ${phase}`);
+    await mustRun(context, ['git', 'push', ...(upstream ? ['-u'] : []), 'origin', phase]);
+  });
 }
 
 export async function parkBlockedChanges(context: Context, phase: string, number: number, run: string): Promise<void> {
@@ -97,18 +109,25 @@ export async function parkBlockedChanges(context: Context, phase: string, number
 }
 
 export async function ensurePhasePr(context: Context, phase: string, body: string): Promise<void> {
-  const prs = JSON.parse(await mustRun(context, [
+  const list = async (once = false) => JSON.parse(await mustRun(context, [
     'gh', 'pr', 'list', '--head', phase, '--base', 'main', '--state', 'all', '--json', 'url',
-  ]));
+  ], { once }));
+  const prs = await list();
   if (prs.length) {
-    await mustRun(context, ['gh', 'pr', 'comment', prs[0].url, '--body', body]);
+    await postComment(context, 'pr', prs[0].url, body);
     return;
   }
   await mustRun(context, ['git', 'fetch', 'origin']);
   if (!await exists(context, `refs/remotes/origin/${phase}`)) return;
   const ref = `origin/${phase}`;
   if (!await mustRun(context, ['git', 'log', '--format=%H', `origin/main..${ref}`])) return;
-  const url = await mustRun(context, ['gh', 'pr', 'create', '--base', 'main', '--head', phase, '--title', `Ralph: ${phase}`, '--body', body]);
+  const url = await retryNetwork(context, async retry => {
+    if (retry) {
+      const existing = await list(true);
+      if (existing.length) return existing[0].url;
+    }
+    return mustRun(context, ['gh', 'pr', 'create', '--base', 'main', '--head', phase, '--title', `Ralph: ${phase}`, '--body', body]);
+  });
   log(context, `Phase PR created: ${url}`);
 }
 

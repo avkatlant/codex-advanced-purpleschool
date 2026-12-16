@@ -1,3 +1,4 @@
+import { postComment } from './tasks.ts';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { log, mustRun, runCommand, type Context } from './exec.ts';
@@ -91,10 +92,7 @@ export async function runReview(context: Context, task: Task, directory: string,
       const counts = [0, 1, 2, 3].map(priority => `P${priority}=${report.findings.filter(item => item.priority === priority).length}`);
       log(context, `Review ${round}: ${counts.join(' ')} unmet=${JSON.stringify(report.criteria.filter(item => !item.met).map(item => item.criterion))} ${decision.blocking ? 'changes' : 'approve'}`);
       try {
-        const published = await runCommand(context, ['gh', 'issue', 'comment', String(task.number), '--body-file', '-'], {
-          input: renderReviewComment(report, round, { ...decision, previous }),
-        });
-        if (published.code !== 0) log(context, `Review comment failed: ${published.stderr || published.stdout}`);
+        await postComment(context, 'issue', String(task.number), renderReviewComment(report, round, { ...decision, previous }), true);
       } catch (error) { log(context, `Review comment failed: ${String(error)}`); }
       return { report, round, usage, ...decision };
     } catch (error) {
