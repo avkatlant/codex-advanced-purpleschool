@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { access, readFile, readdir } from "node:fs/promises";
+import http from "node:http";
 import { connect, isIP } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { chromium } from "playwright-core";
-import { renderDOM, withBrowserPage } from "../../browser.mjs";
+import { renderDOM, renderURL, withBrowserPage } from "../../browser.mjs";
 
 const fixture = "https://fixture.test/article";
 const delayed = (text) => `<article></article><script>
@@ -191,5 +192,83 @@ test("invalid stdin input fails without leaking the request or starting Chromium
   child.stdin.end('{"html":"private broken fixture"');
   assert.equal(await exited, 1);
   assert.equal(output, "browser_failed\n");
+  await assertNoChrome();
+});
+
+
+test("external scripts and fetch render under the final HTTP(S) origin through the socket gateway", async () => {
+  for (const scheme of ["http", "https"]) {
+    const result = await renderURL(`http://source.test/redirect?to=${scheme}://source.test/browser/article`, {readySelector:"article:not(:empty)"});
+    assert.equal(result.final_url, `${scheme}://source.test/browser/article`);
+    assert.match(result.dom, new RegExp(`<article>Текст из данных\\|${scheme}://source.test\\|/browser/article\\|/browser/data</article>`));
+    await assertNoChrome();
+  }
+  await assert.rejects(renderURL("https://wrong.test/browser/article"));
+  await assert.rejects(renderURL("http://source.test/loop"));
+  await assert.rejects(renderURL("http://source.test/gzip-big"));
+  await assert.rejects(renderURL("http://source.test/browser/article", {limits:{requests:1}}));
+  await assertNoChrome();
+});
+
+test("nested navigation, script, image, fetch, WebSocket and redirected targets obey Q5", async () => {
+  const targets = [
+    `http://${process.env.SOURCE_IP}/browser-denied`,
+    `http://${process.env.APPLICATION_API_IP}:8080/browser-denied`,
+    `http://${process.env.APPLICATION_DB_IP}:5432/browser-denied`,
+    'http://169.254.169.254/browser-denied', 'http://100.100.100.200/browser-denied',
+    'http://mixed.test/browser-denied', 'http://[::1]/browser-denied',
+    'http://[::ffff:127.0.0.1]/browser-denied', 'http://[::ffff:8.8.8.8]/browser-denied',
+    'http://user:pass@source.test/browser-denied', 'http://source.test:8080/browser-denied',
+    'file:///etc/passwd',
+    'http://source.test/redirect?to=http://127.0.0.1/browser-denied',
+  ];
+  const result = await renderURL('http://source.test/browser/denied?targets='+encodeURIComponent(JSON.stringify(targets)), {readySelector:'#done'});
+  assert.match(result.dom, /<article id="done">Denied<\/article>/);
+  await assertNoChrome();
+  const controller = new AbortController();
+  const pending = renderURL('http://source.test/slow', {signal:controller.signal});
+  setTimeout(()=>controller.abort(new Error('cancelled')), 1500);
+  await assert.rejects(pending);
+  await assertNoChrome();
+});
+
+
+test("cross-origin CORS and isolated frame requests retain the real origin", async () => {
+  const result = await renderURL('https://source.test/browser/cors', {readySelector:'#done'});
+  assert.match(result.dom, /<article id="done">alias.test\|alias.test\|https:\/\/source.test\|\|\|cors-denied<\/article>/);
+  assert.doesNotMatch(result.dom, /<article[^>]*>[^<]*cors-bypassed/);
+  await assertNoChrome();
+});
+
+test("socket access without CDP cannot bypass policy or DNS rebinding protection", async () => {
+  const call = (path,input={})=>new Promise((resolve,reject)=>{
+    const request = http.request({socketPath:'/run/readlater/gateway.sock',path,method:'POST',agent:false,
+      headers:{'Content-Type':'application/json'}},response=>{
+      let body=''; response.on('data',chunk=>{body+=chunk;});
+      response.on('end',()=>{try {resolve({status:response.statusCode,body:JSON.parse(body)});}catch(error){reject(error);}});
+      response.on('error',reject);
+    });
+    request.on('error',reject);
+    request.end(JSON.stringify({deadline:new Date(Date.now()+5000).toISOString(),...input}));
+  });
+  const opened = await call('/session');
+  assert.equal(opened.status,200);
+  const session = opened.body.session;
+  try {
+    for (const host of [process.env.SOURCE_IP,process.env.APPLICATION_API_IP,process.env.APPLICATION_DB_IP,'169.254.169.254','100.100.100.200','[::1]','[::ffff:127.0.0.1]','[::ffff:8.8.8.8]','mixed.test']) {
+      assert.equal((await call('/fetch',{session,url:`http://${host}/browser-denied`})).status,403);
+    }
+    for (const [host,port] of [[process.env.APPLICATION_API_IP,8080],[process.env.APPLICATION_DB_IP,5432]]) {
+      assert.equal((await call('/fetch',{session,url:`http://${host}:${port}/browser-denied`})).status,400);
+    }
+    assert.equal((await call('/fetch',{session,url:'http://rebind.test/browser/data'})).status,200);
+    assert.equal((await call('/fetch',{session,url:'http://rebind.test/browser-denied'})).status,403);
+  } finally { await call('/close',{session}); }
+});
+
+
+test("cross-origin fetch follows CORS-enabled redirects and rejects a redirect without CORS", async () => {
+  const result = await renderURL('https://source.test/browser/cors-redirect-page');
+  assert.match(result.dom, /<article>https:\/\/alias.test\/browser\/data\|alias.test\|alias.test\|https:\/\/source.test\|\|\|cors-denied<\/article>/);
   await assertNoChrome();
 });

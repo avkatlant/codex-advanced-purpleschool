@@ -138,15 +138,30 @@ else
     security=$(docker inspect -f '{{.HostConfig.SecurityOpt}}' "$browser_id")
     case "$security" in *no-new-privileges:true*) ;; *) exit 1 ;; esac
     case "$security" in *seccomp=*) ;; *) exit 1 ;; esac
-    test -z "$(docker inspect -f '{{range .Mounts}}{{if or (eq .Type "bind") (eq .Type "volume")}}persistent{{end}}{{end}}' "$browser_id")"
+    # The only browser mount is a read-only socket directory, never application data.
+    test "$(docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{.Destination}} {{.RW}}{{end}}{{end}}' "$browser_id")" = '/run/readlater false'
+    test -z "$(docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}bind{{end}}{{end}}' "$browser_id")"
+    test "$(docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}volume{{end}}{{end}}' "$browser_id")" = volume
     test "$(docker inspect -f '{{len .HostConfig.PortBindings}}' "$browser_id")" = 0
     # fetch-egress has two networks; select the IP reachable by the loader.
     egress_ip=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{if eq .NetworkID \"$network_id\"}}{{.IPAddress}}{{end}}{{end}}" "$(compose ps -q fetch-egress)")
     extractor_ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$extractor_id")
+    AUDIT_API_IP="$api_ip"
+    AUDIT_DB_IP="$db_ip"
+    AUDIT_SOURCE_IP="$source_ip"
+    export AUDIT_API_IP AUDIT_DB_IP AUDIT_SOURCE_IP
+    # Separate test-only packet capture; application/browser capabilities stay unchanged.
+    compose --profile browser up --build --wait network-audit
     source_hits=$(compose exec -T fetch-source node -e 'fetch("http://127.0.0.1:8082/stats").then(r=>r.json()).then(s=>console.log(s["/browser-denied"]??0))')
     compose exec -T -e APPLICATION_API_IP="$api_ip" -e APPLICATION_DB_IP="$db_ip" \
       -e SOURCE_IP="$source_ip" -e S3_IP="$s3_ip" -e EGRESS_IP="$egress_ip" -e EXTRACTOR_IP="$extractor_ip" \
       extractor-browser node --test --test-concurrency=1 test/container/browser.test.mjs
     test "$(compose exec -T fetch-source node -e 'fetch("http://127.0.0.1:8082/stats").then(r=>r.json()).then(s=>console.log(s["/browser-denied"]??0))')" = "$source_hits"
+    compose exec -T network-audit node test/container/network-audit.mjs assert
+    service_logs=$(compose --profile browser logs --no-log-prefix extractor fetch-egress extractor-browser)
+    if printf '%s' "$service_logs" | grep -Eq 'https?://|secret=hidden|token=private|PRIVATE INTERNAL RESPONSE'; then
+      echo 'Sensitive source details appeared in browser/gateway logs' >&2
+      exit 1
+    fi
   fi
 fi

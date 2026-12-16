@@ -9,6 +9,7 @@ export const statuses = {
   deadline_exceeded: 408,
   html_too_large: 413,
   busy: 429,
+  browser_limit: 413,
   fetch_failed: 502,
   dns_failed: 502,
   upstream_error: 502,

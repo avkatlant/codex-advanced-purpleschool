@@ -1,4 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { parseTarget } from "./policy.mjs";
+import { connectBrowserGateway } from "./browser-network.mjs";
 import { chromium } from "playwright-core";
 
 // Only run inside the network-less extractor-browser container.
@@ -33,9 +35,10 @@ export async function withBrowserPage(action, { signal, timeout = 10000 } = {}) 
       const context = await browser.newContext({ serviceWorkers: "block", acceptDownloads: false });
       context.setDefaultTimeout(timeout);
       const page = await context.newPage();
-      return action(page, context);
+      return action(page, context, controller.signal);
     })()]);
   } finally {
+    controller.abort(new Error("browser_closed"));
     clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
     try {
@@ -58,4 +61,23 @@ export async function renderDOM(html, { readySelector = "article:not(:empty)", .
     if (Buffer.byteLength(dom) > 5 * 1024 * 1024) throw new Error("dom_too_large");
     return dom;
   }, options);
+}
+
+export async function renderURL(url, {readySelector = "article:not(:empty)", limits, timeout = 10000, ...options} = {}) {
+  const target = parseTarget(url);
+  if (typeof readySelector !== "string" || !readySelector || readySelector.length > 1024) throw new Error("invalid_selector");
+  const deadline = new Date(Date.now()+timeout).toISOString();
+  return withBrowserPage(async (page, context, signal) => {
+    const network = await connectBrowserGateway(page, context, {signal,deadline,limits});
+    try {
+      return await network.wait((async()=>{
+        await page.goto(target.href, {waitUntil:"domcontentloaded"});
+        await page.locator(readySelector).waitFor({state:"attached"});
+        network.check();
+        const dom = await page.content();
+        if (Buffer.byteLength(dom) > 5 * 1024 * 1024) throw new Error("dom_too_large");
+        return {dom, final_url:page.url()};
+      })());
+    } finally { await network.close(); }
+  }, {...options,timeout});
 }
