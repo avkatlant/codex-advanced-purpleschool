@@ -3,9 +3,10 @@ import { createService } from "./service.mjs";
 import { extract, validateExtraction } from "./extract.mjs";
 import { createSlots } from "./slots.mjs";
 import { FetchError } from "./policy.mjs";
+import { renderArticle } from "./browser-client.mjs";
 import { loadBytes } from "./load.mjs";
 
-export function createLoader(proxyOrigin = "http://fetch-egress:8081") {
+export function createLoader(proxyOrigin = "http://fetch-egress:8081", {render = renderArticle} = {}) {
   const slots = createSlots("extract");
   const load = (input, signal) => loadBytes(input, signal, proxyOrigin);
   return createService({
@@ -20,7 +21,7 @@ export function createLoader(proxyOrigin = "http://fetch-egress:8081") {
       slots.stage("loading");
       const loaded = await load(input, signal);
       slots.stage("extracting");
-      return await extract(input, loaded, signal, proxyOrigin);
+      return await extract(input, loaded, signal, proxyOrigin, render);
     },
   }, undefined, {maxActive:3});
 }

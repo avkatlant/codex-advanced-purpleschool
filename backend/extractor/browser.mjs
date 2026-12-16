@@ -1,3 +1,6 @@
+import { ignoredContent, pendingText, removePendingText } from "./content.mjs";
+import { removeAccessPrompts } from "./access.mjs";
+import { setTimeout as delay } from "node:timers/promises";
 import { mkdtemp, rm } from "node:fs/promises";
 import { parseTarget } from "./policy.mjs";
 import { connectBrowserGateway } from "./browser-network.mjs";
@@ -96,20 +99,73 @@ export async function renderDOM(html, { readySelector = "article:not(:empty)", .
   }, options);
 }
 
-export async function renderURL(url, {readySelector = "article:not(:empty)", limits, timeout = 10000, ...options} = {}) {
+export async function renderURL(url, {readySelector = "article:not(:empty)", limits, initialDocument, stabilize = false, timeout = 10000, ...options} = {}) {
   const target = parseTarget(url);
   if (typeof readySelector !== "string" || !readySelector || readySelector.length > 1024) throw new Error("invalid_selector");
   return withBrowserPage(async (page, context, signal, deadline) => {
-    const network = await connectBrowserGateway(page, context, {signal,deadline,limits});
+    const network = await connectBrowserGateway(page, context, {signal,deadline,limits,initialDocument});
     try {
       return await network.wait((async()=>{
+        if (stabilize) await page.addInitScript(ignored => {
+          let root;
+          const outsideSidebar = node => !node.closest(ignored + ',aside,[role="complementary"],form,iframe');
+          const pick = selector => [...document.querySelectorAll(selector)].find(outsideSidebar);
+          const find = () => pick('article') ?? pick('main') ??
+            (root?.isConnected && outsideSidebar(root) ? root : pick('#root,#app,#__next,[aria-busy="true"]'));
+          // Prefer article/main as they appear; retain fallback identity across busy-state changes.
+          new MutationObserver(records => {
+            if (root && !root.isConnected) {
+              const replacement = records.find(record => [...record.removedNodes].includes(root));
+              root = [...(replacement?.addedNodes ?? [])].find(node => node.nodeType === 1 && outsideSidebar(node));
+            }
+            root = find() ?? records.find(record =>
+              record.attributeName === 'aria-busy' && record.oldValue === 'true' && record.target.isConnected && outsideSidebar(record.target),
+            )?.target;
+          }).observe(document, {subtree:true, childList:true, attributes:true,
+            attributeFilter:['aria-busy'], attributeOldValue:true});
+          Object.defineProperty(globalThis, '__readlaterRoot', {value:() => {
+            root = find();
+            return root;
+          }});
+        }, ignoredContent);
         await page.goto(target.href, {waitUntil:"domcontentloaded"});
-        await page.locator(readySelector).waitFor({state:"attached"});
+        if (stabilize) {
+          let previous = "", since = Date.now();
+          for (;;) {
+            signal.throwIfAborted();
+            // Run the same classifier on a detached copy; source DOM stays untouched.
+            const state = await page.evaluate(`(() => {
+              const root = globalThis.__readlaterRoot();
+              const roots = root?.matches('article,main') ? [root] : [...new Set([
+                root, ...document.querySelectorAll('#root,#app,#__next,[aria-busy="true"]'),
+              ])].filter(node => node && !node.closest(${JSON.stringify(ignoredContent + ',aside,[role="complementary"],form,iframe')}));
+              const originals = [...document.querySelectorAll('*')];
+              const documentCopy = document.cloneNode(true);
+              const elements = documentCopy.querySelectorAll('*');
+              // Resolve corresponding elements before cleanup changes document order.
+              const copies = roots.map(node => elements[originals.indexOf(node)]);
+              for (const node of documentCopy.querySelectorAll(${JSON.stringify(ignoredContent)})) node.remove();
+              const restriction = (${removeAccessPrompts.toString()})(documentCopy);
+              (${removePendingText.toString()})(documentCopy.body, ${pendingText});
+              const texts = copies.map(copy => {
+                for (const heading of copy?.querySelectorAll('h1,h2,h3,h4,h5,h6') ?? []) heading.remove();
+                return copy?.getRootNode() === documentCopy ? copy.textContent.trim() : '';
+              });
+              return {text:texts.find(text => text && !${pendingText}.test(text)) ?? texts[0] ?? '', restriction};
+            })()`);
+            if (state.restriction) break;
+            const {text} = state;
+            if (text !== previous) { previous = text; since = Date.now(); }
+            // shortcut: a one-second quiet text window, extend only with corpus evidence of slower staged articles.
+            if (text && !pendingText.test(text) && Date.now()-since >= 1000) break;
+            await delay(100, undefined, {signal});
+          }
+        } else await page.locator(readySelector).waitFor({state:"attached"});
         network.check();
         slots.stage("extracting");
         const dom = await page.content();
         if (Buffer.byteLength(dom) > 5 * 1024 * 1024) throw new Error("dom_too_large");
-        return {dom, final_url:page.url()};
+        return {dom, final_url:page.url().split("#")[0]};
       })());
     } finally { await network.close(); }
   }, {...options,timeout});

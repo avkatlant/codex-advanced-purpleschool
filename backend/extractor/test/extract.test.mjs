@@ -317,3 +317,12 @@ test("a question remains readable before a separate subscription prompt", async 
   assert.match(body.html, /Почему нужна платная подписка\?/);
   assert.doesNotMatch(body.html, /Чтобы читать|оформите/);
 });
+
+test('standalone status examples remain intact in a complete static article',async()=>{
+  const result=await extract(input('/pending-prose'));
+  assert.equal(result.status,200);
+  assert.equal(result.body.quality,'complete');
+  assert.match(result.body.html,/<pre>Загрузка…<\/pre>/);
+  assert.match(result.body.html,/<p>Пожалуйста, подождите…<\/p>/);
+  assert.equal(result.body.html_sha256,createHash('sha256').update(result.body.html).digest('hex'));
+});

@@ -185,7 +185,7 @@ func TestProcessing(t *testing.T) {
 		{"bare-table-24", "complete"}, {"bare-table-25", "complete"},
 		{"images-normal", "complete"}, {"images-lazy", "complete"}, {"images-srcset", "complete"}, {"images-picture", "complete"}, {"images-combined", "complete"}, {"images-all", "complete"}, {"images-missing", "partial"},
 		{"images-div-normal", "complete"}, {"images-div-lazy", "complete"}, {"images-div-srcset", "complete"}, {"images-div-picture", "complete"}, {"images-div-combined", "complete"}, {"images-div-missing", "partial"}, {"images-div-loss", "partial"},
-		{"short", "complete"}, {"teaser", "partial"}, {"partial", "partial"}, {"loss", "partial"},
+		{"js-delayed", "complete"}, {"short", "complete"}, {"teaser", "partial"}, {"partial", "partial"}, {"loss", "partial"},
 	} {
 		t.Run(fixture.path, func(t *testing.T) {
 			item := saveContent(t, api, owner, "http://source.test/processing/"+fixture.path+"/"+account.ID)
@@ -201,6 +201,9 @@ func TestProcessing(t *testing.T) {
 			hash := sha256.Sum256([]byte(content.HTML))
 			if content.Quality != fixture.quality || content.SHA != hex.EncodeToString(hash[:]) || strings.Contains(string(response.body), "diagnostics") {
 				t.Fatal("invalid quality/checksum or leaked diagnostics")
+			}
+			if fixture.path == "js-delayed" && (!strings.Contains(content.HTML, "СТАБИЛЬНЫЙ_ФИНАЛ") || strings.Contains(content.HTML, "<script") || sourceCount(t, "/processing/js-delayed/"+account.ID) != 1) {
+				t.Fatal("dynamic text lost or document fetched again")
 			}
 			if strings.Contains(fixture.path, "table-") && (!strings.Contains(content.HTML, "<thead>") || !strings.Contains(content.HTML, "<td>9000</td><td>8000</td>") || strings.Contains(content.HTML, "ПОСТОРОННЯЯ_ТАБЛИЦА")) {
 				t.Fatal("table structure lost")

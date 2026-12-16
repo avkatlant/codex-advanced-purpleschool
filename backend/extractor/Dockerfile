@@ -8,7 +8,7 @@ FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4f
 WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY package.json *.mjs ./
-RUN mkdir -p /run/readlater && chown node:node /run/readlater
+RUN mkdir -p /run/readlater /run/browser && chown node:node /run/readlater /run/browser
 USER node
 CMD ["node", "--max-old-space-size=96", "loader.mjs"]
 
@@ -25,10 +25,10 @@ COPY --from=dependencies /app/node_modules ./node_modules
 # playwright-core's pinned browsers.json selects Chromium 159.0.8154.6, revision 1255.
 RUN node node_modules/playwright-core/cli.js install --with-deps --only-shell chromium \
     && rm -rf /var/lib/apt/lists/*
-RUN mkdir -p /run/readlater && chown node:node /run/readlater
-COPY package.json browser.mjs browser-cli.mjs browser-network.mjs policy.mjs service.mjs slots.mjs ./
+RUN mkdir -p /run/readlater /run/browser && chown node:node /run/readlater /run/browser
+COPY package.json content.mjs access.mjs browser.mjs browser-cli.mjs browser-service.mjs browser-network.mjs policy.mjs service.mjs slots.mjs ./
 USER node
-CMD ["node", "--max-old-space-size=96", "browser-cli.mjs"]
+CMD ["node", "--max-old-space-size=96", "browser-service.mjs"]
 
 FROM browser-runtime AS browser-test
 COPY test/container/browser.test.mjs ./test/container/browser.test.mjs

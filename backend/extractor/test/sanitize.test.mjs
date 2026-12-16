@@ -1,3 +1,4 @@
+import {removePendingText, pendingText} from "../content.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { JSDOM } from "jsdom";
@@ -31,5 +32,15 @@ test("nested table semantics survive but source layout, handlers and invalid spa
     assert.equal(dom.window.document.querySelectorAll('table').length,2);
     assert.equal(dom.window.document.querySelectorAll('div[role="region"][tabindex="0"][aria-label]').length,2);
     assert.ok(dom.window.document.querySelector('table td table'));
+  } finally {dom.window.close();}
+});
+
+test('pending-text cleanup on a snapshot retains the application container',()=>{
+  const dom=new JSDOM('<div id="root"><p>Загрузка…</p></div>');
+  try {
+    const root=dom.window.document.querySelector('#root');
+    removePendingText(dom.window.document.body,pendingText);
+    assert.equal(dom.window.document.querySelector('#root'),root);
+    assert.equal(root.textContent,'');
   } finally {dom.window.close();}
 });

@@ -76,7 +76,7 @@ function attachTargets(root, onRequest, onError) {
   return {pending, dispose};
 }
 
-export async function connectBrowserGateway(page, context, {signal, deadline, limits}) {
+export async function connectBrowserGateway(page, context, {signal, deadline, limits, initialDocument}) {
   const {session} = await call('/session',{deadline,limits},signal);
   let requests = 0;
   let tail = Promise.resolve();
@@ -115,7 +115,11 @@ export async function connectBrowserGateway(page, context, {signal, deadline, li
       redirects.set(event.requestId,hops);
       if (hops > 5) throw new FetchError('redirect_limit');
       const origin = Object.entries(event.request.headers).find(([name])=>name.toLowerCase()==='origin')?.[1];
-      const result = await call('/fetch',{session,url:target.href,origin,deadline},combined);
+      let result;
+      if (initialDocument && event.resourceType === 'Document' && target.href === initialDocument.final_url) {
+        result = {status:200, headers:{...initialDocument.headers, 'content-type':initialDocument.content_type}, body_base64:initialDocument.body_base64};
+        initialDocument = undefined;
+      } else result = await call('/fetch',{session,url:target.href,origin,deadline},combined);
       await client.send('Fetch.fulfillRequest',{requestId:event.requestId,responseCode:result.status,
         responseHeaders:Object.entries(result.headers).map(([name,value])=>({name,value})),body:result.body_base64});
     } catch (error) {
