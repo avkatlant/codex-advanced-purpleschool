@@ -82,6 +82,7 @@ func TestProcessingErrors(t *testing.T) {
 	_, owner := materialSession(t, api)
 	for _, fixture := range []struct{ path, code string }{
 		{"fail", "upstream_error"}, {"drop", "fetch_failed"}, {"empty", "article_not_found"}, {"type", "unsupported_type"},
+		{"js-login", "access_restricted"}, {"js-subscription", "access_restricted"}, {"js-challenge", "challenge"},
 		{"big", "html_too_large"}, {"gzip-big", "html_too_large"}, {"lying-length", "fetch_failed"},
 	} {
 		t.Run(fixture.path, func(t *testing.T) {

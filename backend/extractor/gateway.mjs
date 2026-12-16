@@ -184,7 +184,7 @@ function fetchOperation({resolve = resolveAll, allowed = isPublicAddress, ca, po
       )
         throw new FetchError("unsupported_type");
       return {
-        ...(kind === "browser" ? {status: response.statusCode, headers} : {}),
+        ...(kind === "browser" ? {status: response.statusCode, headers} : {headers}),
         final_url: target.href,
         content_type: contentType,
         body_base64: bytes.toString("base64"),

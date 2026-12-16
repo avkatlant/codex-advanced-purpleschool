@@ -30,8 +30,9 @@ if (args[0] === 'inspect') {
     '{{.HostConfig.SecurityOpt}}': '[no-new-privileges:true seccomp=profile]',
     '{{.HostConfig.Init}}': 'true',
     '{{len .HostConfig.PortBindings}}': '0',
-    '{{range .Mounts}}{{if eq .Type "volume"}}{{.Destination}} {{.RW}}{{end}}{{end}}': '/run/readlater false',
-    '{{range .Mounts}}{{if eq .Type "volume"}}volume{{end}}{{end}}': 'volume',
+    '{{range .Mounts}}{{if eq .Destination "/run/readlater"}}{{.Type}} {{.RW}}{{end}}{{end}}': 'volume false',
+    '{{range .Mounts}}{{if eq .Destination "/run/browser"}}{{.Type}} {{.RW}}{{end}}{{end}}': 'volume true',
+    '{{range .Mounts}}{{if eq .Type "volume"}}volume{{end}}{{end}}': 'volumevolume',
     '{{index .HostConfig.Tmpfs "/data"}}': 'rw',
   };
   console.log(values[format] ?? (format.includes('.Mounts') ? '' : 'test-network'));

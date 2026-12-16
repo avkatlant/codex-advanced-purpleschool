@@ -36,7 +36,7 @@ export async function readBytes(stream, limit) {
   return Buffer.concat(chunks, size);
 }
 
-export function createService(path, operation, {maxActive = 2} = {}) {
+export function createService(path, operation, {maxActive = 2, bodyLimit = 16384} = {}) {
   const routes = typeof path === "string" ? { [path]: operation } : path;
   let active = 0;
   const server = http.createServer(
@@ -68,7 +68,7 @@ export function createService(path, operation, {maxActive = 2} = {}) {
       try {
         let input;
         try {
-          input = JSON.parse((await readBytes(req, 16384)).toString());
+          input = JSON.parse((await readBytes(req, bodyLimit)).toString());
         } catch {
           throw new FetchError("invalid_request");
         }
