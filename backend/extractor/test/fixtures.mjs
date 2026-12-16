@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { articles } from "./articles.mjs";
+import { javascriptArticles, articles } from "./articles.mjs";
 
 export const MAX_HTML = 5 * 1024 * 1024;
 
@@ -100,6 +100,8 @@ export async function source() {
       res.setHeader("Set-Cookie", "upstream=private");
       res.end(JSON.stringify({text: "Текст из данных", host: req.headers.host, sni: req.socket.servername ?? "", origin: req.headers.origin ?? "", cookie: req.headers.cookie ?? "", authorization: req.headers.authorization ?? ""})); return;
     }
+    // Only the final article directory serves this relative image; /illustration.png is not an image.
+    if (url.pathname === '/processing/js-images-formatted/illustration.png') url.pathname = '/images/ok.png';
     if (url.pathname.startsWith("/images/")) {
       if (url.pathname.includes('missing')) { res.writeHead(404).end(); return; }
       if (url.pathname.includes('redirect')) { res.writeHead(302,{Location:url.searchParams.get('to') ?? '/images/ok.png'}).end(); return; }
@@ -107,6 +109,7 @@ export async function source() {
       res.setHeader('Content-Type', url.pathname.includes('wrong') ? 'image/jpeg' : 'image/png');
       const image = Buffer.alloc(size,0);
       Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000b49444154789c636000020000050001a5f645400000000049454e44ae426082','hex').copy(image);
+      if (url.searchParams.has('variant')) image[image.length-1] = Number(url.searchParams.get('variant'));
       if (url.pathname.includes('fake')) image.fill(97);
       if (url.pathname.includes('gzip')) {res.setHeader('Content-Encoding','gzip');res.end(gzipSync(image));} else res.end(image);
       return;
@@ -144,6 +147,11 @@ export async function source() {
     if (url.pathname === "/widget.js") {
       res.setHeader('Content-Type','application/javascript');
       setTimeout(()=>res.end(url.searchParams.get('text') === '1' ? 'document.querySelector("#root").textContent="ТЕКСТ_ВИДЖЕТА";' : ''),200);
+      return;
+    }
+    if (url.pathname === '/illustrations.js') {
+      res.setHeader('Content-Type', 'application/javascript');
+      res.end('setTimeout(()=>{document.body.innerHTML='+JSON.stringify(javascriptArticles[url.searchParams.get('kind')])+'},400)');
       return;
     }
     if (url.pathname === "/javascript.js") {
@@ -215,6 +223,8 @@ export async function source() {
     if (url.pathname.startsWith("/processing/")) {
       const kind = url.pathname.split("/")[2];
       if (kind === "fail" && !recovered.has(url.pathname)) { res.writeHead(503); res.end("PRIVATE INTERNAL RESPONSE"); return; }
+      if (kind === 'js-images-retry' && hits.get(url.pathname) > 1) { res.flushHeaders(); waiting.set(url.pathname,res); res.once('close',()=>waiting.delete(url.pathname)); return; }
+      if (Object.hasOwn(javascriptArticles, kind)) { res.end(articles['/'+kind]); return; }
       if (kind.startsWith('js-')) {
         if (kind === 'js-csp') res.setHeader('Content-Security-Policy', "script-src 'none'");
         if (recovered.has(url.pathname)) { res.end(articles['/article']); return; }

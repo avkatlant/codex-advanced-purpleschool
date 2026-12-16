@@ -185,6 +185,7 @@ func TestProcessing(t *testing.T) {
 		{"bare-table-24", "complete"}, {"bare-table-25", "complete"},
 		{"images-normal", "complete"}, {"images-lazy", "complete"}, {"images-srcset", "complete"}, {"images-picture", "complete"}, {"images-combined", "complete"}, {"images-all", "complete"}, {"images-missing", "partial"},
 		{"images-div-normal", "complete"}, {"images-div-lazy", "complete"}, {"images-div-srcset", "complete"}, {"images-div-picture", "complete"}, {"images-div-combined", "complete"}, {"images-div-missing", "partial"}, {"images-div-loss", "partial"},
+		{"js-images-normal", "complete"}, {"js-images-lazy", "complete"}, {"js-images-srcset", "complete"}, {"js-images-picture", "complete"}, {"js-images-combined", "complete"}, {"js-images-formatted", "complete"}, {"js-images-loss", "partial"}, {"js-images-large", "partial"},
 		{"js-delayed", "complete"}, {"short", "complete"}, {"teaser", "partial"}, {"partial", "partial"}, {"loss", "partial"},
 	} {
 		t.Run(fixture.path, func(t *testing.T) {
@@ -264,7 +265,7 @@ func TestProcessing(t *testing.T) {
 					t.Fatal("invalid quality accepted", mutation)
 				}
 			}
-			if strings.HasPrefix(fixture.path, "images-") {
+			if strings.HasPrefix(fixture.path, "images-") || strings.HasPrefix(fixture.path, "js-images-") {
 				if strings.Contains(content.HTML, "srcset") || strings.Contains(content.HTML, "data-src") || strings.Contains(content.HTML, `src="http`) || !strings.Contains(content.HTML, "Подпись иллюстрации") {
 					t.Fatal("unsafe or lost illustration")
 				}
@@ -273,7 +274,7 @@ func TestProcessing(t *testing.T) {
 				if fixture.path == "images-all" {
 					expected = 4
 				}
-				if fixture.path == "images-missing" || fixture.path == "images-div-missing" {
+				if fixture.path == "js-images-large" || fixture.path == "images-missing" || fixture.path == "images-div-missing" {
 					expected = 0
 				}
 				if len(sources) != expected {
@@ -290,6 +291,9 @@ func TestProcessing(t *testing.T) {
 					image.expectStatus(t, 200)
 					if len(image.body) != 512 || image.http.Header.Get("Content-Type") != "image/png" || image.http.Header.Get("X-Content-Type-Options") != "nosniff" {
 						t.Fatal("invalid image response")
+					}
+					if (fixture.path == "js-images-formatted" || fixture.path == "js-images-lazy" || fixture.path == "js-images-srcset" || fixture.path == "js-images-picture" || fixture.path == "js-images-combined") && image.body[511] != 3 {
+						t.Fatal("wrong image candidate saved", fixture.path)
 					}
 					if strings.Contains(string(image.body), "staging/") {
 						t.Fatal("internal key leaked")

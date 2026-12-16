@@ -222,3 +222,38 @@ test('a div app containing a loading paragraph retains its identity and renders 
   assert.equal(after[path],1);
   assert.equal(after['/javascript.js'],(before['/javascript.js']??0)+1);
 });
+
+test('dynamic illustrations use final URL, formatting, sanitization and phase 2 image budgets', {timeout:120000}, async()=>{
+  for (const [kind, quality, count] of [
+    ['formatted','complete',1], ['lazy','complete',1], ['srcset','complete',1],
+    ['picture','complete',1], ['combined','complete',1], ['retry','partial',1],
+    ['loss','partial',1], ['large','partial',0], ['count','partial',100], ['total','partial',4],
+  ]) {
+    const path='/processing/js-images-'+kind+'/container';
+    const result=await extract('/redirect?to='+encodeURIComponent(path),30000);
+    assert.equal(result.status,200,kind);
+    assert.equal(result.body.final_url,'http://source.test'+path);
+    assert.equal(result.body.quality,quality,kind);
+    assert.equal(result.body.resources.length,count,kind);
+    if (['formatted','lazy','srcset','picture','combined'].includes(kind)) {
+      const image = Buffer.from(result.body.resources[0].data,'base64');
+      assert.equal(image.length,512,kind);
+      assert.equal(image[511],3,kind+' must save the full image, not placeholder/small');
+      assert.equal(result.body.resources[0].sha256,createHash('sha256').update(image).digest('hex'));
+    }
+    assert.match(result.body.html,/Подпись иллюстрации/);
+    assert.doesNotMatch(result.body.html,/<script|<iframe|<video|onclick=|srcset|data-src|src="https?:/);
+    if(kind==='formatted') {
+      const hits = await stats();
+      assert.ok(hits['/processing/js-images-formatted/illustration.png'] > 0);
+      assert.equal(hits['/illustration.png'] ?? 0,0,'must resolve against final article URL, not /redirect');
+      assert.match(result.body.html,/<h2>Раздел JS<\/h2>/);
+      assert.match(result.body.html,/<pre><code>const dynamic = 31;/);
+      assert.match(result.body.html,/<table/);
+      assert.match(result.body.html,/Значение JS/);
+    }
+    assert.equal(result.body.html_sha256,createHash('sha256').update(result.body.html).digest('hex'));
+    assert.equal((await stats())[path],1);
+  }
+  assert.deepEqual(await extract('/processing/gzip-big/js-input'),{status:413,body:{code:'html_too_large'}});
+});
